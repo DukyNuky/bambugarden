@@ -11,11 +11,18 @@ db.pragma('busy_timeout = 5000');
 db.exec(SCHEMA);
 
 /**
- * Platz für spätere Migrationen: `user_version` hochzählen und pro Schritt
- * ein `db.exec(...)` ergänzen. Neuinstallationen bekommen das Schema oben
- * bereits vollständig.
+ * Spalten nachrüsten, die es in älteren Installationen noch nicht gab.
+ * `CREATE TABLE IF NOT EXISTS` oben fasst bestehende Tabellen nicht an.
  */
-const CURRENT_VERSION = 1;
+function addColumnIfMissing(table: string, column: string, definition: string): void {
+  const columns = db.pragma(`table_info(${table})`) as { name: string }[];
+  if (columns.some((c) => c.name === column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+addColumnIfMissing('printers', 'cloud_uid', 'TEXT');
+
+const CURRENT_VERSION = 2;
 const version = db.pragma('user_version', { simple: true }) as number;
 if (version < CURRENT_VERSION) {
   db.pragma(`user_version = ${CURRENT_VERSION}`);

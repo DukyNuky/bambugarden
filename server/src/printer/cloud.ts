@@ -112,19 +112,79 @@ export async function cloudDevices(
 }
 
 /**
- * Der MQTT-Benutzername der Cloud steckt als `username` im Access-Token (JWT).
- * Das Token wird hier nicht validiert — das macht der Broker.
+ * Der MQTT-Benutzername der Cloud ist "u_<uid>". Bei JWT-förmigen Access-Tokens
+ * steht die uid direkt in den Claims — darauf ist aber kein Verlass, Bambu gibt
+ * je nach Kontostand auch undurchsichtige Tokens aus. Deshalb nur ein Versuch,
+ * der bei Misserfolg still aufgibt; `fetchCloudUid` ist der zuverlässige Weg.
  */
-export function mqttUsernameFromToken(accessToken: string): string {
+export function uidFromToken(accessToken: string): string | null {
   const payload = accessToken.split('.')[1];
-  if (!payload) throw new Error('Access-Token hat kein lesbares JWT-Format');
+  if (!payload) return null;
 
   try {
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    const username = claims.username ?? (claims.uid ? `u_${claims.uid}` : null);
-    if (!username) throw new Error('Kein Benutzername im Token');
-    return String(username);
-  } catch (error) {
-    throw new Error(`Access-Token konnte nicht gelesen werden: ${(error as Error).message}`);
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+      username?: string;
+      uid?: number | string;
+      sub?: string;
+    };
+    if (typeof claims.username === 'string' && claims.username) return claims.username;
+    if (claims.uid !== undefined && claims.uid !== null) return `u_${claims.uid}`;
+    if (typeof claims.sub === 'string' && /^\d+$/.test(claims.sub)) return `u_${claims.sub}`;
+    return null;
+  } catch {
+    return null;
   }
+}
+
+/**
+ * Holt die Konto-uid über die API. Das funktioniert unabhängig davon, welches
+ * Token-Format Bambu gerade ausgibt, und ist damit die verlässliche Quelle für
+ * den MQTT-Benutzernamen.
+ */
+export async function fetchCloudUid(
+  region: CloudRegion,
+  accessToken: string,
+): Promise<string | null> {
+  const endpoints = [
+    '/v1/design-user-service/my/preference',
+    '/v1/user-service/my/profile',
+  ];
+
+  for (const path of endpoints) {
+    try {
+      const response = await fetch(`${apiBase(region)}${path}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': 'bambu-network-agent/01.09.05.01',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) continue;
+
+      const data = (await response.json()) as { uid?: number | string; uidStr?: string };
+      const uid = data?.uidStr ?? data?.uid;
+      if (uid !== undefined && uid !== null && String(uid).length > 0) return `u_${uid}`;
+    } catch {
+      // Nächsten Endpunkt versuchen.
+    }
+  }
+
+  return null;
+}
+
+/** uid ermitteln: erst aus dem Token, sonst über die API. */
+export async function resolveMqttUsername(
+  region: CloudRegion,
+  accessToken: string,
+): Promise<string> {
+  const fromToken = uidFromToken(accessToken);
+  if (fromToken) return fromToken;
+
+  const fromApi = await fetchCloudUid(region, accessToken);
+  if (fromApi) return fromApi;
+
+  throw new Error(
+    'Konto-ID konnte weder aus dem Token noch über die Bambu-API ermittelt werden — bitte in den Drucker-Einstellungen neu anmelden',
+  );
 }

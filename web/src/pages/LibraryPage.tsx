@@ -185,9 +185,11 @@ export default function LibraryPage() {
       {uploading && (
         <UploadDialog
           onClose={() => setUploading(false)}
-          onDone={(id) => {
+          onDone={(result) => {
             setUploading(false);
-            navigate(`/model/${id}`);
+            // Bei mehreren neuen Models zurück in die Übersicht statt in eines davon.
+            if (result.id) navigate(`/model/${result.id}`);
+            else load();
           }}
         />
       )}

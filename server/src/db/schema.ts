@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS printers (
   cloud_region TEXT NOT NULL DEFAULT 'eu',      -- 'eu' | 'cn'
   cloud_email  TEXT,
   cloud_token  TEXT,
+  cloud_uid    TEXT,                            -- MQTT-Benutzername "u_<uid>"
   enabled      INTEGER NOT NULL DEFAULT 1,
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import mqtt, { type MqttClient } from 'mqtt';
 import { db } from '../db/index.js';
-import { mqttHost, mqttUsernameFromToken, type CloudRegion } from './cloud.js';
+import { mqttHost, resolveMqttUsername, type CloudRegion } from './cloud.js';
 import { emptyStatus, mergeReport, type BambuPrintReport, type PrinterStatus } from './types.js';
 
 export type PrinterRow = {
@@ -15,6 +15,7 @@ export type PrinterRow = {
   cloud_region: CloudRegion;
   cloud_email: string | null;
   cloud_token: string | null;
+  cloud_uid: string | null;
   enabled: number;
   created_at: string;
 };
@@ -92,28 +93,44 @@ class PrinterManager extends EventEmitter {
     };
     this.connections.set(row.id, conn);
 
+    // Im Cloud-Modus kann das Ermitteln des MQTT-Benutzernamens einen
+    // API-Aufruf brauchen, deshalb läuft der Verbindungsaufbau asynchron.
+    this.openConnection(conn).catch((error: Error) => {
+      conn.lastError = error.message;
+      this.emitUpdate(conn);
+    });
+  }
+
+  private async openConnection(conn: Connection): Promise<void> {
+    const { row } = conn;
     let url: string;
     let username: string;
     let password: string;
 
-    try {
-      if (row.mode === 'lan') {
-        if (!row.host) throw new Error('Keine IP-Adresse hinterlegt');
-        if (!row.access_code) throw new Error('Kein Access-Code hinterlegt');
-        url = `mqtts://${row.host}:8883`;
-        username = 'bblp';
-        password = row.access_code;
+    if (row.mode === 'lan') {
+      if (!row.host) throw new Error('Keine IP-Adresse hinterlegt');
+      if (!row.access_code) throw new Error('Kein Access-Code hinterlegt');
+      url = `mqtts://${row.host}:8883`;
+      username = 'bblp';
+      password = row.access_code;
+    } else {
+      if (!row.cloud_token) throw new Error('Kein Cloud-Token hinterlegt — bitte neu anmelden');
+      url = `mqtts://${mqttHost(row.cloud_region)}:8883`;
+      password = row.cloud_token;
+
+      // Einmal ermittelte Konto-ID merken, damit ein Neustart nicht jedes Mal
+      // wieder bei Bambu nachfragen muss.
+      if (row.cloud_uid) {
+        username = row.cloud_uid;
       } else {
-        if (!row.cloud_token) throw new Error('Kein Cloud-Token hinterlegt — bitte neu anmelden');
-        url = `mqtts://${mqttHost(row.cloud_region)}:8883`;
-        username = mqttUsernameFromToken(row.cloud_token);
-        password = row.cloud_token;
+        username = await resolveMqttUsername(row.cloud_region, row.cloud_token);
+        db.prepare('UPDATE printers SET cloud_uid = ? WHERE id = ?').run(username, row.id);
+        conn.row = { ...row, cloud_uid: username };
       }
-    } catch (error) {
-      conn.lastError = (error as Error).message;
-      this.emitUpdate(conn);
-      return;
     }
+
+    // Während des await könnte der Drucker entfernt worden sein.
+    if (this.connections.get(row.id) !== conn) return;
 
     const client = mqtt.connect(url, {
       username,

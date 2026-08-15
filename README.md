@@ -12,7 +12,10 @@ im Heimnetz.
 ## Was es kann
 
 **Bibliothek**
-- STL, 3MF, G-Code und Bilder hochladen, zu „Models“ gruppieren, taggen, suchen, favorisieren
+- STL, 3MF, G-Code und Bilder hochladen — beim Import umschaltbar:
+  **Projekt** (alle Dateien in ein Model) oder **Einzeln** (jede Datei wird ein
+  eigenes Model mit dem Dateinamen als Titel)
+- Models taggen, durchsuchen, favorisieren
 - Aus Bambu-3MFs werden automatisch Druckzeit, Filamentgewicht, Filamenttyp,
   Schichthöhe und das eingebettete Vorschaubild gelesen
 - Aus STLs werden Dreieckszahl und Bauraum-Maße gelesen; das Vorschaubild rendert
@@ -109,6 +112,10 @@ E-Mail. Danach lässt sich der Drucker aus der Geräteliste auswählen.
 Die Cloud-API ist von Bambu **nicht offiziell dokumentiert**. Sie funktioniert
 auch von unterwegs, kann aber durch Updates auf Bambu-Seite brechen. Für den
 Betrieb zuhause ist der LAN-Modus die stabilere Wahl.
+
+Zugangstoken laufen ab. Meldet sich der Drucker mit einem Verbindungsfehler,
+gibt es auf seiner Karte den Knopf **Cloud-Zugang erneuern** — Seriennummer,
+Druckhistorie und Statistik bleiben dabei erhalten.
 
 ---
 

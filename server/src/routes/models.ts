@@ -50,12 +50,17 @@ function tagsOf(modelId: number): string[] {
   ).map((r) => r.name);
 }
 
-/** Speichert einen Upload, extrahiert Metadaten und legt ggf. ein Vorschaubild an. */
+/**
+ * Speichert einen Upload, extrahiert Metadaten und legt ggf. ein Vorschaubild an.
+ * `clientThumb` ist das im Browser gerenderte STL-Vorschaubild — 3MFs bringen
+ * ihr eigenes mit.
+ */
 async function ingest(
   modelId: number,
   userId: number,
   buffer: Buffer,
   originalName: string,
+  clientThumb?: Buffer,
 ): Promise<FileRow> {
   const kind = detectKind(originalName);
   const stored = await storeBuffer(buffer, originalName);
@@ -65,10 +70,12 @@ async function ingest(
 
   if (kind === 'stl') {
     meta = parseStl(buffer);
+    if (clientThumb?.length) thumb = await storeThumbnail(clientThumb);
   } else if (kind === '3mf') {
     const parsed = parseThreeMf(buffer);
     meta = parsed.meta;
     if (parsed.thumbnail?.length) thumb = await storeThumbnail(parsed.thumbnail);
+    else if (clientThumb?.length) thumb = await storeThumbnail(clientThumb);
   }
 
   const result = db
@@ -98,6 +105,39 @@ async function ingest(
   db.prepare("UPDATE models SET updated_at = datetime('now') WHERE id = ?").run(modelId);
 
   return db.prepare('SELECT * FROM files WHERE id = ?').get(Number(result.lastInsertRowid)) as FileRow;
+}
+
+function createModel(
+  userId: number,
+  title: string,
+  fields: Record<string, string> = {},
+): number {
+  const result = db
+    .prepare(
+      'INSERT INTO models (title, description, source_url, designer, license, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(
+      title,
+      fields.description ?? '',
+      fields.sourceUrl || null,
+      fields.designer || null,
+      fields.license || null,
+      userId,
+    );
+
+  const modelId = Number(result.lastInsertRowid);
+  if (fields.tags) setTags(modelId, fields.tags.split(',').filter(Boolean));
+  return modelId;
+}
+
+function titleFromFilename(name: string): string {
+  return (
+    name
+      .replace(/\.gcode\.3mf$/i, '')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[_]+/g, ' ')
+      .trim() || name
+  );
 }
 
 export async function modelRoutes(app: FastifyInstance): Promise<void> {
@@ -311,21 +351,33 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
       return { favorite: true };
     });
 
-    /** Neues Model samt Dateien in einem Rutsch (Upload-Dialog). */
-    secured.post('/api/upload', async (request, reply) => {
+    /**
+     * Upload-Dialog. Zwei Modi:
+     *   mode=project (Vorgabe) — alle Dateien landen in einem gemeinsamen Model
+     *   mode=single            — jede Datei wird ein eigenes Model
+     * Vorschaubilder kommen als Teile mit dem Feldnamen "thumbnail" und werden
+     * über ihren Dateinamen (<Originalname>.png) der jeweiligen Datei zugeordnet.
+     */
+    secured.post<{ Body: unknown }>('/api/upload', async (request, reply) => {
       if (!request.isMultipart()) {
         return reply.code(400).send({ error: 'Multipart-Upload erwartet' });
       }
 
+      const userId = request.user!.id;
       const fields: Record<string, string> = {};
       const uploads: { buffer: Buffer; name: string }[] = [];
-      let thumbnail: Buffer | null = null;
+      const thumbs = new Map<string, Buffer>();
 
       for await (const part of request.parts()) {
         if (part.type === 'file') {
           const buffer = await part.toBuffer();
-          if (part.fieldname === 'thumbnail') thumbnail = buffer;
-          else if (buffer.length > 0) uploads.push({ buffer, name: part.filename || 'unbenannt' });
+          if (!buffer.length) continue;
+
+          if (part.fieldname === 'thumbnail') {
+            thumbs.set((part.filename ?? '').replace(/\.png$/i, ''), buffer);
+          } else {
+            uploads.push({ buffer, name: part.filename || 'unbenannt' });
+          }
         } else {
           fields[part.fieldname] = String(part.value);
         }
@@ -333,40 +385,35 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
 
       if (!uploads.length) return reply.code(400).send({ error: 'Keine Datei empfangen' });
 
-      const title = fields.title?.trim() || uploads[0].name.replace(/\.[^.]+$/, '');
-      const result = db
-        .prepare(
-          'INSERT INTO models (title, description, source_url, designer, license, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-        )
-        .run(
-          title,
-          fields.description ?? '',
-          fields.sourceUrl || null,
-          fields.designer || null,
-          fields.license || null,
-          request.user!.id,
-        );
+      if (fields.mode === 'single') {
+        const created: { id: number; title: string }[] = [];
 
-      const modelId = Number(result.lastInsertRowid);
-      if (fields.tags) setTags(modelId, fields.tags.split(',').filter(Boolean));
-
-      const files: FileRow[] = [];
-      for (const upload of uploads) {
-        files.push(await ingest(modelId, request.user!.id, upload.buffer, upload.name));
-      }
-
-      // Vom Browser gerendertes STL-Vorschaubild, falls kein 3MF-Bild dabei war.
-      if (thumbnail?.length) {
-        const current = db.prepare('SELECT thumb FROM models WHERE id = ?').get(modelId) as {
-          thumb: string | null;
-        };
-        if (!current.thumb) {
-          const name = await storeThumbnail(thumbnail);
-          db.prepare('UPDATE models SET thumb = ? WHERE id = ?').run(name, modelId);
+        for (const upload of uploads) {
+          const title = titleFromFilename(upload.name);
+          // Der eingegebene Titel gilt nur, wenn genau eine Datei hochgeladen wird.
+          const modelId = createModel(
+            userId,
+            uploads.length === 1 && fields.title?.trim() ? fields.title.trim() : title,
+            fields,
+          );
+          await ingest(modelId, userId, upload.buffer, upload.name, thumbs.get(upload.name));
+          created.push({ id: modelId, title });
         }
+
+        return { mode: 'single', models: created, id: created.length === 1 ? created[0].id : null };
       }
 
-      return { id: modelId, files: files.length };
+      const modelId = createModel(
+        userId,
+        fields.title?.trim() || titleFromFilename(uploads[0].name),
+        fields,
+      );
+
+      for (const upload of uploads) {
+        await ingest(modelId, userId, upload.buffer, upload.name, thumbs.get(upload.name));
+      }
+
+      return { mode: 'project', id: modelId, files: uploads.length };
     });
 
     /** Weitere Dateien zu einem bestehenden Model. */

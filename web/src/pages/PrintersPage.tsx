@@ -10,6 +10,7 @@ import {
   IconStop,
   IconTrash,
 } from '../components/Icons';
+import { CloudLoginForm, useCloudLogin } from '../components/CloudLogin';
 import Modal from '../components/Modal';
 import { api, type Printer, type PrinterStatus, type PrintRecord } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -28,7 +29,17 @@ function Stat({ label, value, unit }: { label: string; value: string | number; u
   );
 }
 
-function PrinterCard({ printer, status, error }: { printer: Printer; status?: PrinterStatus; error?: string | null }) {
+function PrinterCard({
+  printer,
+  status,
+  error,
+  onReauth,
+}: {
+  printer: Printer;
+  status?: PrinterStatus;
+  error?: string | null;
+  onReauth: (printer: Printer) => void;
+}) {
   const { user } = useAuth();
   const { reload } = useLive();
   const [busy, setBusy] = useState('');
@@ -95,7 +106,16 @@ function PrinterCard({ printer, status, error }: { printer: Printer; status?: Pr
       </div>
 
       <div className="printer-body">
-        {error && <div className="alert alert-error" style={{ margin: 0 }}>{error}</div>}
+        {error && (
+          <div className="alert alert-error" style={{ margin: 0 }}>
+            <div>{error}</div>
+            {printer.mode === 'cloud' && user?.role === 'admin' && (
+              <button className="btn btn-sm" style={{ marginTop: 9 }} onClick={() => onReauth(printer)}>
+                Cloud-Zugang erneuern
+              </button>
+            )}
+          </div>
+        )}
         {commandError && <div className="alert alert-error" style={{ margin: 0 }}>{commandError}</div>}
 
         {running && status && (
@@ -171,13 +191,64 @@ function PrinterCard({ printer, status, error }: { printer: Printer; status?: Pr
 
         {!online && !error && (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            {printer.mode === 'lan'
-              ? 'Keine Verbindung. Prüfe, ob der Drucker eingeschaltet, im LAN-Modus und unter der hinterlegten IP erreichbar ist.'
-              : 'Keine Verbindung zur Bambu-Cloud. Möglicherweise ist das Token abgelaufen — bitte neu anmelden.'}
+            {printer.mode === 'lan' ? (
+              'Keine Verbindung. Prüfe, ob der Drucker eingeschaltet, im LAN-Modus und unter der hinterlegten IP erreichbar ist.'
+            ) : (
+              <>
+                Keine Verbindung zur Bambu-Cloud. Möglicherweise ist das Token abgelaufen.
+                {user?.role === 'admin' && (
+                  <button className="btn btn-sm" style={{ marginLeft: 8 }} onClick={() => onReauth(printer)}>
+                    Neu anmelden
+                  </button>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** Cloud-Zugang eines bestehenden Druckers erneuern, ohne ihn neu anzulegen. */
+function ReauthDialog({
+  printer,
+  onClose,
+  onDone,
+}: {
+  printer: Printer;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  const cloud = useCloudLogin(async (accessToken) => {
+    setSaving(true);
+    setSaveError('');
+    try {
+      await api.patch(`/api/printers/${printer.id}`, {
+        cloudToken: accessToken,
+        cloudRegion: cloud.region,
+        cloudEmail: cloud.email,
+      });
+      onDone();
+    } catch (err) {
+      setSaveError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  });
+
+  return (
+    <Modal title={`Cloud-Zugang erneuern — ${printer.name}`} onClose={onClose}>
+      <div className="alert alert-info">
+        Bambu-Zugangstoken laufen ab. Melde dich erneut an; Seriennummer, Historie und Statistik
+        des Druckers bleiben erhalten.
+      </div>
+      {saveError && <div className="alert alert-error">{saveError}</div>}
+      {saving ? <div className="muted">Speichere …</div> : <CloudLoginForm cloud={cloud} />}
+    </Modal>
   );
 }
 
@@ -191,64 +262,14 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Cloud-Anmeldung
-  const [region, setRegion] = useState<'eu' | 'cn'>('eu');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [needsCode, setNeedsCode] = useState(false);
-  const [token, setToken] = useState('');
-  const [devices, setDevices] = useState<{ dev_id: string; name: string; dev_model_name: string }[]>([]);
-
-  async function cloudLogin() {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await api.post<{ needsCode: boolean; accessToken?: string }>('/api/cloud/login', {
-        region,
-        email,
-        password,
-      });
-      if (result.needsCode) {
-        setNeedsCode(true);
-      } else if (result.accessToken) {
-        setToken(result.accessToken);
-        await loadDevices(result.accessToken);
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
+  const cloud = useCloudLogin((_token, devices) => {
+    if (devices.length === 1) {
+      setSerial(devices[0].dev_id);
+      setName(devices[0].name);
+      setModel(devices[0].dev_model_name || 'P1P');
     }
-  }
-
-  async function cloudVerify() {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await api.post<{ accessToken: string }>('/api/cloud/verify', { region, email, code });
-      setToken(result.accessToken);
-      setNeedsCode(false);
-      await loadDevices(result.accessToken);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function loadDevices(accessToken: string) {
-    const result = await api.post<{ devices: typeof devices }>('/api/cloud/devices', {
-      region,
-      accessToken,
-    });
-    setDevices(result.devices);
-    if (result.devices.length === 1) {
-      setSerial(result.devices[0].dev_id);
-      setName(result.devices[0].name);
-      setModel(result.devices[0].dev_model_name || 'P1P');
-    }
-  }
+  });
+  const { token, devices } = cloud;
 
   async function save() {
     setBusy(true);
@@ -261,8 +282,8 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         host,
         serial,
         accessCode,
-        cloudRegion: region,
-        cloudEmail: email,
+        cloudRegion: cloud.region,
+        cloudEmail: cloud.email,
         cloudToken: token,
       });
       onAdded();
@@ -345,41 +366,7 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
           </div>
 
           {!token ? (
-            <>
-              <div className="field">
-                <label htmlFor="cl-region">Region</label>
-                <select id="cl-region" value={region} onChange={(e) => setRegion(e.target.value as 'eu' | 'cn')}>
-                  <option value="eu">Global / Europa</option>
-                  <option value="cn">China</option>
-                </select>
-              </div>
-              <div className="field-row">
-                <div className="field">
-                  <label htmlFor="cl-email">Bambu-Konto (E-Mail)</label>
-                  <input id="cl-email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
-                </div>
-                <div className="field">
-                  <label htmlFor="cl-pass">Passwort</label>
-                  <input id="cl-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
-                </div>
-              </div>
-
-              {needsCode ? (
-                <div className="field">
-                  <label htmlFor="cl-code">Bestätigungscode aus der E-Mail</label>
-                  <div className="row">
-                    <input id="cl-code" value={code} onChange={(e) => setCode(e.target.value)} className="mono" />
-                    <button className="btn btn-primary" onClick={cloudVerify} disabled={busy || !code}>
-                      Bestätigen
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button className="btn btn-primary" onClick={cloudLogin} disabled={busy || !email || !password}>
-                  {busy ? 'Melde an …' : 'Bei Bambu Cloud anmelden'}
-                </button>
-              )}
-            </>
+            <CloudLoginForm cloud={cloud} />
           ) : (
             <>
               <div className="alert alert-ok">Anmeldung erfolgreich.</div>
@@ -431,6 +418,7 @@ export default function PrintersPage() {
   const { user } = useAuth();
   const { printers, statuses, errors, reload } = useLive();
   const [adding, setAdding] = useState(false);
+  const [reauth, setReauth] = useState<Printer | null>(null);
   const [prints, setPrints] = useState<PrintRecord[]>([]);
 
   useEffect(() => {
@@ -473,6 +461,7 @@ export default function PrintersPage() {
               printer={printer}
               status={statuses[printer.id]}
               error={errors[printer.id] ?? printer.lastError}
+              onReauth={setReauth}
             />
           ))}
         </div>
@@ -530,6 +519,17 @@ export default function PrintersPage() {
           onClose={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
+            reload();
+          }}
+        />
+      )}
+
+      {reauth && (
+        <ReauthDialog
+          printer={reauth}
+          onClose={() => setReauth(null)}
+          onDone={() => {
+            setReauth(null);
             reload();
           }}
         />

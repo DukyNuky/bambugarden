@@ -46,8 +46,31 @@ async function seedAdmin(): Promise<void> {
   }
 }
 
+/**
+ * Fastify lehnt "Content-Type: application/json" mit leerem Body sonst mit 400
+ * ab. Viele Endpunkte hier brauchen gar keinen Body (Löschen, Favorit, Vote),
+ * und manche HTTP-Clients senden den Header trotzdem mit.
+ */
+function acceptEmptyJsonBody(): void {
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => {
+    const raw = typeof body === 'string' ? body.trim() : '';
+    if (!raw) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (error) {
+      (error as Error & { statusCode?: number }).statusCode = 400;
+      done(error as Error, undefined);
+    }
+  });
+}
+
 async function main(): Promise<void> {
   await seedAdmin();
+
+  acceptEmptyJsonBody();
 
   await app.register(cookie, { secret: config.sessionSecret });
   await app.register(multipart, {

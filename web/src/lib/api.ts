@@ -8,13 +8,16 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Content-Type nur setzen, wenn wirklich ein JSON-Body mitgeht: Fastify
+  // beantwortet "application/json" mit leerem Body mit 400.
+  const isJsonBody = typeof init?.body === 'string';
+
   const response = await fetch(path, {
     credentials: 'same-origin',
     ...init,
-    headers:
-      init?.body instanceof FormData
-        ? init.headers
-        : { 'Content-Type': 'application/json', ...init?.headers },
+    headers: isJsonBody
+      ? { 'Content-Type': 'application/json', ...init?.headers }
+      : init?.headers,
   });
 
   const text = await response.text();

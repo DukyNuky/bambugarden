@@ -6,6 +6,7 @@ import {
   cloudLogin,
   cloudLoginWithCode,
   requestCloudCode,
+  resolveMqttUsername,
   type CloudRegion,
 } from '../printer/cloud.js';
 import { printerManager, type PrinterRow } from '../printer/manager.js';
@@ -125,10 +126,23 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: 'Cloud-Anmeldung fehlt — bitte zuerst anmelden' });
       }
 
+      const region: CloudRegion = body.cloudRegion === 'cn' ? 'cn' : 'eu';
+
+      // Konto-ID gleich hier auflösen: dann scheitert die Einrichtung sofort
+      // mit einer verständlichen Meldung statt später still beim Verbinden.
+      let cloudUid: string | null = null;
+      if (mode === 'cloud') {
+        try {
+          cloudUid = await resolveMqttUsername(region, body.cloudToken!.trim());
+        } catch (error) {
+          return reply.code(400).send({ error: (error as Error).message });
+        }
+      }
+
       const result = db
         .prepare(
-          `INSERT INTO printers (name, model, mode, host, serial, access_code, cloud_region, cloud_email, cloud_token)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO printers (name, model, mode, host, serial, access_code, cloud_region, cloud_email, cloud_token, cloud_uid)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           name,
@@ -137,9 +151,10 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
           body.host?.trim() || null,
           serial,
           body.accessCode?.trim() || null,
-          body.cloudRegion === 'cn' ? 'cn' : 'eu',
+          region,
           body.cloudEmail?.trim() || null,
           body.cloudToken?.trim() || null,
+          cloudUid,
         );
 
       const id = Number(result.lastInsertRowid);
@@ -178,6 +193,10 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
       }
       if (request.body?.enabled !== undefined) {
         db.prepare('UPDATE printers SET enabled = ? WHERE id = ?').run(request.body.enabled ? 1 : 0, id);
+      }
+      // Neues Token heißt möglicherweise anderes Konto — uid neu ermitteln lassen.
+      if (request.body?.cloudToken !== undefined) {
+        db.prepare('UPDATE printers SET cloud_uid = NULL WHERE id = ?').run(id);
       }
 
       printerManager.reconnect(id);
