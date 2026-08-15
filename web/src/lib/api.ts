@@ -41,6 +41,14 @@ export const api = {
 
 // ---------- Typen ----------
 
+export type VersionInfo = {
+  version: string;
+  commit: string;
+  buildTime: string;
+  startedAt: string;
+  uptimeSeconds: number;
+};
+
 export type User = {
   id: number;
   username: string;

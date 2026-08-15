@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { VersionPanel } from '../components/VersionBadge';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { initials } from '../lib/format';
@@ -41,7 +42,7 @@ export default function SettingsPage() {
       <div className="page-head">
         <div>
           <h1>Einstellungen</h1>
-          <div className="page-sub">Dein Konto</div>
+          <div className="page-sub">Dein Konto und der Stand dieser Instanz</div>
         </div>
       </div>
 
@@ -110,6 +111,8 @@ export default function SettingsPage() {
             Passwort ändern
           </button>
         </form>
+
+        <VersionPanel />
 
         <div className="panel">
           <div className="panel-title">

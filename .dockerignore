@@ -2,7 +2,8 @@ node_modules
 **/node_modules
 **/dist
 data
-.git
+# .git bleibt im Kontext: daraus liest der Build den Commit-Hash für die
+# Versionsanzeige. Im fertigen Image landet es nicht.
 .env
 .env.local
 *.log

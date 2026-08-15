@@ -15,6 +15,7 @@ import { modelRoutes } from './routes/models.js';
 import { printerRoutes } from './routes/printers.js';
 import { statsRoutes } from './routes/stats.js';
 import { wishlistRoutes } from './routes/wishlist.js';
+import { buildInfo } from './version.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -88,7 +89,15 @@ async function main(): Promise<void> {
   await app.register(printerRoutes);
   await app.register(statsRoutes);
 
-  app.get('/api/health', async () => ({ ok: true, version: '0.1.0' }));
+  // Bewusst ohne Anmeldung erreichbar: so lässt sich von außen (Portainer,
+  // Uptime-Monitor, curl) prüfen, welcher Stand gerade läuft.
+  const versionPayload = () => ({
+    ...buildInfo,
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+
+  app.get('/api/health', async () => ({ ok: true, ...versionPayload() }));
+  app.get('/api/version', async () => versionPayload());
 
   // Gebautes Frontend ausliefern; im Dev-Modus übernimmt das der Vite-Server.
   const webDir = process.env.WEB_DIR ?? findWebDir();
@@ -109,7 +118,10 @@ async function main(): Promise<void> {
   printerManager.start();
 
   await app.listen({ port: config.port, host: config.host });
-  app.log.info(`BambuGarden läuft auf http://${config.host}:${config.port}`);
+  app.log.info(
+    `BambuGarden ${buildInfo.version} (${buildInfo.commit}, gebaut ${buildInfo.buildTime}) ` +
+      `läuft auf http://${config.host}:${config.port}`,
+  );
 }
 
 function findWebDir(): string | null {

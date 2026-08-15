@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { VersionLine } from '../components/VersionBadge';
 import { useAuth } from '../lib/auth';
 
 export default function LoginPage() {
@@ -100,6 +101,10 @@ export default function LoginPage() {
         <button className="btn btn-primary" style={{ width: '100%' }} disabled={busy}>
           {busy ? 'Moment …' : mode === 'login' ? 'Anmelden' : 'Konto anlegen'}
         </button>
+
+        <div style={{ marginTop: 14, textAlign: 'center' }}>
+          <VersionLine />
+        </div>
 
         <div className="auth-switch">
           {mode === 'login' ? (

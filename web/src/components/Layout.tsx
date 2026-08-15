@@ -11,6 +11,7 @@ import {
   IconUsers,
   IconWish,
 } from './Icons';
+import { VersionLine } from './VersionBadge';
 
 function PrinterBadge() {
   const { printers, statuses } = useLive();
@@ -91,6 +92,7 @@ function Sidebar() {
           <IconLogout size={15} />
           <span>Abmelden</span>
         </button>
+        <VersionLine />
       </div>
     </aside>
   );

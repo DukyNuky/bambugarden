@@ -4,7 +4,7 @@
 # unter musl müsste bei jedem Build neu kompiliert werden.
 FROM node:22-bookworm-slim AS base
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
+  && apt-get install -y --no-install-recommends python3 make g++ ca-certificates git \
   && rm -rf /var/lib/apt/lists/*
 
 # --- Frontend und Server übersetzen ---
@@ -16,6 +16,21 @@ COPY web/package.json web/
 RUN npm install
 COPY . .
 RUN npm run build --workspace=web && npm run build --workspace=server
+
+# Stand des Images festhalten. GIT_SHA kann beim Bauen gesetzt werden; sonst
+# wird der Commit aus dem mitkopierten .git-Verzeichnis gelesen. Diese Schicht
+# liegt hinter "COPY . ." und wird deshalb bei jeder Quelltextänderung neu
+# gebaut — die Bauzeit gehört also wirklich zu diesem Stand.
+ARG GIT_SHA=""
+RUN node -e "\
+const {execSync}=require('child_process');\
+let sha=process.env.GIT_SHA||'';\
+if(!sha){try{sha=execSync('git rev-parse --short=8 HEAD',{stdio:['ignore','pipe','ignore']}).toString().trim();}catch{}}\
+const pkg=require('/app/package.json');\
+require('fs').writeFileSync('/app/build-info.json',JSON.stringify({\
+  version:pkg.version,commit:sha||'unbekannt',buildTime:new Date().toISOString()},null,2));\
+console.log(require('fs').readFileSync('/app/build-info.json','utf8'));" \
+  && rm -rf /app/.git
 
 # --- Produktionsabhängigkeiten separat, damit das Image schlank bleibt ---
 FROM base AS proddeps
@@ -40,6 +55,7 @@ RUN groupadd --system --gid 1001 bambu \
 COPY --from=proddeps /app/node_modules ./node_modules
 COPY --from=build /app/server/dist ./dist
 COPY --from=build /app/web/dist ./public
+COPY --from=build /app/build-info.json ./build-info.json
 COPY server/package.json ./package.json
 
 USER bambu

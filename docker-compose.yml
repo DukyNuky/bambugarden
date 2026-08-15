@@ -5,6 +5,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Optional. Bleibt der Wert leer, liest der Build den Commit aus dem
+        # .git-Verzeichnis des Repositorys.
+        GIT_SHA: ${GIT_SHA:-}
     image: ${IMAGE_NAME:-bambugarden:latest}
     container_name: ${CONTAINER_NAME:-bambugarden}
     hostname: ${CONTAINER_NAME:-bambugarden}

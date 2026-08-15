@@ -12,3 +12,4 @@ data/
 .DS_Store
 .vscode/
 *.tsbuildinfo
+build-info.json

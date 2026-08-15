@@ -148,6 +148,31 @@ Build prüfen: `npm run build`
 
 ---
 
+## Läuft der aktuelle Stand?
+
+Version, Commit und Bauzeit stehen unten in der Seitenleiste, auf der
+Anmeldeseite und ausführlich unter *Einstellungen → Version & Stand*.
+
+Ohne Anmeldung abrufbar — praktisch direkt nach einem Redeploy:
+
+```bash
+curl -s http://192.168.1.10:8420/api/health
+# {"ok":true,"version":"0.2.0","commit":"2344078a",
+#  "buildTime":"2026-08-16T09:12:44.201Z","startedAt":"2026-08-16T09:13:02.870Z",
+#  "uptimeSeconds":31}
+```
+
+- **buildTime** — wann das Image gebaut wurde
+- **startedAt** — wann der Container zuletzt gestartet ist
+- **commit** — der Stand, aus dem gebaut wurde; stimmt er nicht mit dem
+  Repository überein, hat Portainer das Image nicht neu gebaut. In dem Fall im
+  Stack **Re-pull image and redeploy** bzw. **Update the stack** mit gesetzter
+  Option *Re-build image* verwenden.
+
+Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
+`build-info.json` im Image; alternativ lässt er sich über den Build-Arg
+`GIT_SHA` vorgeben.
+
 ## Bekannte Grenzen
 
 - **Printables und Thingiverse** beantworten Abrufe vom Server aus mit `403`
