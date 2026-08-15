@@ -5,8 +5,10 @@ import { join } from 'node:path';
 const DATA_DIR = process.env.DATA_DIR ?? '/data';
 const FILES_DIR = join(DATA_DIR, 'files');
 const THUMBS_DIR = join(DATA_DIR, 'thumbs');
+/** Aus STL/3MF extrahierte Dreiecksnetze — reiner Cache, jederzeit löschbar. */
+const MESH_DIR = join(DATA_DIR, 'meshes');
 
-for (const dir of [DATA_DIR, FILES_DIR, THUMBS_DIR]) {
+for (const dir of [DATA_DIR, FILES_DIR, THUMBS_DIR, MESH_DIR]) {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 }
 
@@ -38,6 +40,7 @@ export const config = {
   dataDir: DATA_DIR,
   filesDir: FILES_DIR,
   thumbsDir: THUMBS_DIR,
+  meshDir: MESH_DIR,
   dbPath: join(DATA_DIR, 'bambugarden.sqlite'),
 
   sessionSecret: resolveSecret(),

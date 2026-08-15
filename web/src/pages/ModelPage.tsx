@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   IconArrowLeft,
   IconClock,
-  IconCopy,
   IconDownload,
   IconExternal,
   IconFile,
@@ -14,12 +13,19 @@ import {
   IconTrash,
 } from '../components/Icons';
 import Modal from '../components/Modal';
+import ShareDialog from '../components/ShareDialog';
 import { api, type ModelSummary, type PrintRecord, type StoredFile } from '../lib/api';
 import { openInBambuStudio, type ShareLink } from '../lib/bambu';
 import { formatBytes, formatDate, formatDuration, formatDateTime } from '../lib/format';
 
-// three.js macht den Großteil des Bundles aus und wird nur für STL-Vorschauen gebraucht.
-const StlViewer = lazy(() => import('../components/StlViewer'));
+// three.js macht den Großteil des Bundles aus und wird nur hier gebraucht.
+const ModelViewer = lazy(() => import('../components/ModelViewer'));
+
+/** Dateitypen, aus denen sich Geometrie für die 3D-Ansicht gewinnen lässt. */
+const VIEWABLE = new Set(['stl', '3mf']);
+
+/** Was Bambu Studio öffnen kann — STLs landen dort zum Slicen. */
+const OPENABLE = new Set(['stl', '3mf', 'gcode']);
 
 type Detail = {
   model: ModelSummary & { notes: string };
@@ -47,53 +53,15 @@ function fileFacts(file: StoredFile): string[] {
   return facts;
 }
 
-function ShareDialog({ link, onClose }: { link: ShareLink; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-
-  return (
-    <Modal title="In Bambu Studio öffnen" onClose={onClose}>
-      <div className="alert alert-info">
-        Bambu Studio sollte sich jetzt öffnen. Passiert nichts, ist es entweder nicht installiert oder
-        der Browser hat den Protokoll-Aufruf blockiert — dann hilft der direkte Download.
-      </div>
-
-      <div className="field">
-        <label>Download-Link (gültig für {link.expiresInMinutes} Minuten)</label>
-        <div className="row">
-          <input readOnly value={link.downloadUrl} className="mono" onFocus={(e) => e.target.select()} />
-          <button
-            className="btn"
-            onClick={() => {
-              navigator.clipboard.writeText(link.downloadUrl);
-              setCopied(true);
-            }}
-          >
-            <IconCopy size={14} />
-            {copied ? 'Kopiert' : 'Kopieren'}
-          </button>
-        </div>
-      </div>
-
-      <div className="row" style={{ gap: 8 }}>
-        <a className="btn" href={link.bambuStudioUrl}>
-          <IconSlice size={14} />
-          Erneut versuchen
-        </a>
-        <a className="btn" href={link.downloadUrl}>
-          <IconDownload size={14} />
-          Stattdessen herunterladen
-        </a>
-      </div>
-    </Modal>
-  );
-}
-
 export default function ModelPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<StoredFile | null>(null);
+  // Dateien, für die der Server keine Geometrie liefern konnte — dann wird das
+  // eingebettete Vorschaubild gezeigt statt einer leeren Szene.
+  const [noGeometry, setNoGeometry] = useState<Set<number>>(new Set());
   const [share, setShare] = useState<ShareLink | null>(null);
   const [editing, setEditing] = useState(false);
   const [busyFile, setBusyFile] = useState<number | null>(null);
@@ -103,7 +71,14 @@ export default function ModelPage() {
     try {
       const data = await api.get<Detail>(`/api/models/${id}`);
       setDetail(data);
-      setPreview((current) => current ?? data.files.find((f) => f.kind === 'stl') ?? null);
+      // STL zuerst, sonst die erste 3MF — Hauptsache, es gibt etwas zu drehen.
+      setPreview(
+        (current) =>
+          current ??
+          data.files.find((f) => f.kind === 'stl') ??
+          data.files.find((f) => f.kind === '3mf') ??
+          null,
+      );
     } catch (err) {
       setError((err as Error).message);
     }
@@ -150,7 +125,15 @@ export default function ModelPage() {
   if (!detail) return <div className="empty">Lade …</div>;
 
   const { model, files, prints } = detail;
-  const printable = files.filter((f) => f.kind === '3mf' || f.kind === 'gcode');
+  const printReady = files.filter((f) => f.kind === '3mf' || f.kind === 'gcode');
+  // Druckfertiges zuerst, danach die rohen STLs zum Slicen.
+  const openable = files
+    .filter((f) => OPENABLE.has(f.kind))
+    .sort((a, b) => (a.kind === 'stl' ? 1 : 0) - (b.kind === 'stl' ? 1 : 0));
+  const viewableFiles = files.filter((f) => VIEWABLE.has(f.kind));
+  const showViewer = Boolean(preview && VIEWABLE.has(preview.kind) && !noGeometry.has(preview.id));
+  // Zur gewählten Datei gehörendes Bild bevorzugen, sonst das des Models.
+  const previewImage = preview?.thumb ?? model.thumb;
 
   return (
     <>
@@ -198,13 +181,29 @@ export default function ModelPage() {
 
       <div className="detail-grid">
         <div className="stack">
-          {preview?.kind === 'stl' ? (
-            <Suspense fallback={<div className="viewer" style={{ display: 'grid', placeItems: 'center' }}><span className="faint">3D-Vorschau wird geladen …</span></div>}>
-              <StlViewer fileId={preview.id} />
+          {showViewer ? (
+            <Suspense
+              fallback={
+                <div className="viewer" style={{ display: 'grid', placeItems: 'center' }}>
+                  <span className="faint">3D-Vorschau wird geladen …</span>
+                </div>
+              }
+            >
+              <ModelViewer
+                key={preview!.id}
+                fileId={preview!.id}
+                onUnavailable={() =>
+                  setNoGeometry((prev) => new Set(prev).add(preview!.id))
+                }
+              />
             </Suspense>
-          ) : model.thumb ? (
+          ) : previewImage ? (
             <div className="viewer" style={{ display: 'grid', placeItems: 'center' }}>
-              <img src={`/api/thumbs/${model.thumb}`} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+              <img
+                src={`/api/thumbs/${previewImage}`}
+                alt=""
+                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+              />
             </div>
           ) : (
             <div className="viewer" style={{ display: 'grid', placeItems: 'center' }}>
@@ -212,19 +211,18 @@ export default function ModelPage() {
             </div>
           )}
 
-          {files.filter((f) => f.kind === 'stl').length > 1 && (
+          {viewableFiles.length > 1 && (
             <div className="chip-row">
-              {files
-                .filter((f) => f.kind === 'stl')
-                .map((file) => (
-                  <span
-                    key={file.id}
-                    className={`chip${preview?.id === file.id ? ' on' : ''}`}
-                    onClick={() => setPreview(file)}
-                  >
-                    {file.orig_name}
-                  </span>
-                ))}
+              {viewableFiles.map((file) => (
+                <span
+                  key={file.id}
+                  className={`chip${preview?.id === file.id ? ' on' : ''}`}
+                  onClick={() => setPreview(file)}
+                >
+                  {file.orig_name}
+                  {noGeometry.has(file.id) && <span className="faint">ohne 3D</span>}
+                </span>
+              ))}
             </div>
           )}
 
@@ -248,35 +246,48 @@ export default function ModelPage() {
         </div>
 
         <div className="stack">
-          {printable.length > 0 && (
+          {openable.length > 0 && (
             <div className="panel">
               <div className="panel-title">
-                <h2>Drucken</h2>
-                <span className="faint" style={{ fontSize: 12 }}>
-                  {printable.length} druckfertige Datei{printable.length === 1 ? '' : 'en'}
-                </span>
+                <h2>In Bambu Studio öffnen</h2>
+                {printReady.length > 0 && (
+                  <span className="faint" style={{ fontSize: 12 }}>
+                    {printReady.length} druckfertig
+                  </span>
+                )}
               </div>
+
               <div className="stack" style={{ gap: 8 }}>
-                {printable.map((file) => (
-                  <button
-                    key={file.id}
-                    className="btn btn-primary"
-                    style={{ justifyContent: 'space-between', width: '100%' }}
-                    disabled={busyFile === file.id}
-                    onClick={() => handleOpen(file)}
-                  >
-                    <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                      <IconSlice size={15} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.orig_name}</span>
-                    </span>
-                    {file.meta?.totalPrediction && (
-                      <span style={{ fontSize: 12, opacity: 0.8 }}>{formatDuration(file.meta.totalPrediction)}</span>
-                    )}
-                  </button>
-                ))}
+                {openable.map((file, index) => {
+                  const ready = file.kind !== 'stl';
+                  return (
+                    <button
+                      key={file.id}
+                      // Der erste Eintrag ist der naheliegende — 3MF vor STL.
+                      className={index === 0 ? 'btn btn-primary' : 'btn'}
+                      style={{ justifyContent: 'space-between', width: '100%' }}
+                      disabled={busyFile === file.id}
+                      onClick={() => handleOpen(file)}
+                    >
+                      <span className="row" style={{ gap: 8, minWidth: 0 }}>
+                        <IconSlice size={15} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.orig_name}</span>
+                      </span>
+                      <span style={{ fontSize: 11.5, opacity: 0.8, whiteSpace: 'nowrap' }}>
+                        {file.meta?.totalPrediction
+                          ? formatDuration(file.meta.totalPrediction)
+                          : ready
+                            ? 'druckfertig'
+                            : 'slicen'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+
               <div className="faint" style={{ fontSize: 11.5, marginTop: 10 }}>
-                Öffnet die Datei über <span className="mono">bambustudio://</span> direkt im Slicer.
+                Ruft <span className="mono">bambustudio://</span> auf. Geslicte 3MFs landen direkt auf
+                der Platte, STLs öffnen sich zum Slicen.
               </div>
             </div>
           )}
@@ -316,6 +327,22 @@ export default function ModelPage() {
                     ))}
                   </div>
                 </div>
+                {OPENABLE.has(file.kind) && (
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => handleOpen(file)}
+                    disabled={busyFile === file.id}
+                    aria-label="In Bambu Studio öffnen"
+                    title={
+                      file.kind === 'stl'
+                        ? 'Zum Slicen in Bambu Studio öffnen'
+                        : 'In Bambu Studio öffnen'
+                    }
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <IconSlice size={15} />
+                  </button>
+                )}
                 <a
                   className="btn btn-ghost btn-icon"
                   href={`/api/files/${file.id}/download`}

@@ -1,11 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconLibrary, IconPlus, IconSearch, IconSlice, IconStar } from '../components/Icons';
+import { IconLibrary, IconPlus, IconSearch, IconSlice, IconStar, IconTrash } from '../components/Icons';
+import ShareDialog from '../components/ShareDialog';
 import UploadDialog from '../components/UploadDialog';
 import { api, type ModelSummary } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { openInBambuStudio, type ShareLink } from '../lib/bambu';
 import { relativeTime } from '../lib/format';
 
-function ModelCard({ model, onToggleFavorite }: { model: ModelSummary; onToggleFavorite: (id: number) => void }) {
+function ModelCard({
+  model,
+  canDelete,
+  onToggleFavorite,
+  onDelete,
+  onOpenInStudio,
+}: {
+  model: ModelSummary;
+  canDelete: boolean;
+  onToggleFavorite: (id: number) => void;
+  onDelete: (model: ModelSummary) => void;
+  onOpenInStudio: (model: ModelSummary) => void;
+}) {
   const navigate = useNavigate();
 
   return (
@@ -16,16 +31,52 @@ function ModelCard({ model, onToggleFavorite }: { model: ModelSummary; onToggleF
         ) : (
           <IconLibrary size={34} className="model-thumb-empty" />
         )}
-        <button
-          className={`fav-btn${model.is_favorite ? ' on' : ''}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleFavorite(model.id);
-          }}
-          aria-label={model.is_favorite ? 'Favorit entfernen' : 'Als Favorit markieren'}
-        >
-          <IconStar size={15} filled={Boolean(model.is_favorite)} />
-        </button>
+
+        <div className="card-actions">
+          {model.open_file_id && (
+            <button
+              className="card-btn"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenInStudio(model);
+              }}
+              aria-label="In Bambu Studio öffnen"
+              title={
+                model.print_ready > 0
+                  ? 'Druckfertige 3MF in Bambu Studio öffnen'
+                  : 'Zum Slicen in Bambu Studio öffnen'
+              }
+            >
+              <IconSlice size={14} />
+            </button>
+          )}
+
+          <button
+            className={`card-btn${model.is_favorite ? ' on' : ''}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleFavorite(model.id);
+            }}
+            aria-label={model.is_favorite ? 'Favorit entfernen' : 'Als Favorit markieren'}
+            title={model.is_favorite ? 'Favorit entfernen' : 'Als Favorit markieren'}
+          >
+            <IconStar size={15} filled={Boolean(model.is_favorite)} />
+          </button>
+
+          {canDelete && (
+            <button
+              className="card-btn danger"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete(model);
+              }}
+              aria-label="Model löschen"
+              title="Model löschen"
+            >
+              <IconTrash size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="model-body">
@@ -68,7 +119,10 @@ export default function LibraryPage() {
   const [sort, setSort] = useState('recent');
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [share, setShare] = useState<ShareLink | null>(null);
+  const [error, setError] = useState('');
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const load = useCallback(async () => {
     const params = new URLSearchParams();
@@ -101,6 +155,25 @@ export default function LibraryPage() {
     );
   }
 
+  async function remove(model: ModelSummary) {
+    if (!confirm(`„${model.title}“ mit allen Dateien löschen?`)) return;
+    try {
+      await api.del(`/api/models/${model.id}`);
+      setModels((prev) => prev.filter((m) => m.id !== model.id));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function openInStudio(model: ModelSummary) {
+    if (!model.open_file_id) return;
+    try {
+      setShare(await openInBambuStudio(model.open_file_id));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -116,6 +189,8 @@ export default function LibraryPage() {
           Hinzufügen
         </button>
       </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
 
       <div className="row row-wrap" style={{ marginBottom: 16 }}>
         <div className="search">
@@ -177,10 +252,19 @@ export default function LibraryPage() {
       ) : (
         <div className="grid-models">
           {models.map((model) => (
-            <ModelCard key={model.id} model={model} onToggleFavorite={toggleFavorite} />
+            <ModelCard
+              key={model.id}
+              model={model}
+              canDelete={user?.role === 'admin' || model.created_by === user?.id}
+              onToggleFavorite={toggleFavorite}
+              onDelete={remove}
+              onOpenInStudio={openInStudio}
+            />
           ))}
         </div>
       )}
+
+      {share && <ShareDialog link={share} onClose={() => setShare(null)} />}
 
       {uploading && (
         <UploadDialog

@@ -3,6 +3,29 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
 const BAMBU_GREEN = 0x00ae42;
 
+/**
+ * Netz aus dem Binärformat des Servers lesen (siehe server/src/lib/mesh.ts):
+ * Magic "BGM1", uint32 Dreiecksanzahl, dann float32-Positionen.
+ */
+export function decodeMesh(buffer: ArrayBuffer): THREE.BufferGeometry {
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+  if (magic !== 'BGM1') throw new Error('Unerwartetes Format der 3D-Daten');
+
+  const triangles = view.getUint32(4, true);
+  if (!triangles) throw new Error('Das Modell enthält keine Geometrie');
+
+  // Der Puffer aus fetch ist nicht garantiert 4-Byte-ausgerichtet, deshalb kopieren.
+  const positions = new Float32Array(buffer.slice(8, 8 + triangles * 9 * 4));
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  geometry.center();
+  return geometry;
+}
+
+/** Nur noch für die Vorschaubilder beim Upload, wo die Datei im Browser liegt. */
 export function parseStl(buffer: ArrayBuffer): THREE.BufferGeometry {
   const geometry = new STLLoader().parse(buffer);
   geometry.computeVertexNormals();
@@ -11,7 +34,7 @@ export function parseStl(buffer: ArrayBuffer): THREE.BufferGeometry {
 }
 
 /**
- * Baut Szene, Licht und Bauplatte. Kamera wird so gesetzt, dass das Objekt
+ * Baut Szene, Licht und Bauplatte. Die Kamera wird so gesetzt, dass das Objekt
  * unabhängig von seiner Größe formatfüllend ist.
  */
 export function buildScene(geometry: THREE.BufferGeometry, aspect: number) {
@@ -22,16 +45,15 @@ export function buildScene(geometry: THREE.BufferGeometry, aspect: number) {
     color: BAMBU_GREEN,
     metalness: 0.15,
     roughness: 0.55,
-    flatShading: false,
   });
 
   const mesh = new THREE.Mesh(geometry, material);
-  // STLs kommen Z-up aus dem Slicer, three.js rechnet Y-up.
+  // Modelle kommen Z-up aus dem Slicer, three.js rechnet Y-up.
   mesh.rotation.x = -Math.PI / 2;
   scene.add(mesh);
 
   geometry.computeBoundingSphere();
-  const radius = geometry.boundingSphere?.radius ?? 50;
+  const radius = geometry.boundingSphere?.radius || 50;
 
   geometry.computeBoundingBox();
   const box = geometry.boundingBox;

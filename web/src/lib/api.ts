@@ -66,11 +66,13 @@ export type ModelSummary = {
   thumb: string | null;
   created_at: string;
   updated_at: string;
+  created_by: number | null;
   created_by_name: string | null;
   is_favorite: number;
   file_count: number;
   print_ready: number;
   print_count: number;
+  open_file_id: number | null;
   tags: string[];
 };
 

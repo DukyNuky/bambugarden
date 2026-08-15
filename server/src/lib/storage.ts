@@ -36,6 +36,11 @@ export async function deleteThumbnail(filename: string): Promise<void> {
   await fs.rm(join(config.thumbsDir, filename), { force: true });
 }
 
+/** Zwischengelegtes Dreiecksnetz der 3D-Vorschau wegräumen. */
+export async function deleteMesh(fileId: number): Promise<void> {
+  await fs.rm(join(config.meshDir, `${fileId}.bgm`), { force: true });
+}
+
 const UNSAFE_IN_FILENAME = new RegExp('[\\u0000-\\u001f\\u007f"/\\\\]', 'g');
 
 /**

@@ -20,10 +20,16 @@ im Heimnetz.
   Schichthöhe und das eingebettete Vorschaubild gelesen
 - Aus STLs werden Dreieckszahl und Bauraum-Maße gelesen; das Vorschaubild rendert
   der Browser beim Upload
-- Interaktive 3D-Vorschau für STLs
+- Interaktive 3D-Vorschau für STL **und** 3MF; enthält ein Model mehrere davon,
+  lässt sich zwischen ihnen umschalten
+- Auf der Kachel erscheinen beim Überfahren Favorit, „In Bambu Studio öffnen“
+  und Löschen
 
 **In Bambu Studio öffnen**
-- Ein Klick öffnet die 3MF über das `bambustudio://`-Protokoll direkt im Slicer
+- Erreichbar aus der Übersicht (Kachel), in der Dateiliste jeder Datei und über
+  das Panel auf der Model-Seite
+- Geslicte 3MFs landen direkt auf der Platte, **STLs öffnen sich zum Slicen**
+- Ein Klick öffnet die Datei über das `bambustudio://`-Protokoll direkt im Slicer
 - Der dahinterliegende Download-Link ist signiert und läuft nach 2 Stunden ab —
   nötig, weil Bambu Studio die Datei selbst herunterlädt und dabei keine
   Session-Cookies mitschickt
@@ -136,7 +142,8 @@ DATA_DIR=./data ADMIN_PASSWORD=geheim123 npm run dev
 server/src/
   routes/     API-Endpunkte (auth, admin, models, wishlist, printers, stats)
   printer/    MQTT-Anbindung: manager.ts (Zustand + Historie), cloud.ts (Login), types.ts
-  lib/        Auth, Datei-Ablage, 3MF/STL-Parser, signierte Links, Link-Metadaten
+  lib/        Auth, Datei-Ablage, 3MF/STL-Parser, Mesh-Extraktion für die
+              3D-Ansicht, signierte Links, Link-Metadaten
   db/         SQLite-Schema
 web/src/
   pages/      Bibliothek, Model-Detail, Wunschliste, Drucker, Statistik, Verwaltung
@@ -182,8 +189,8 @@ Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
   Bambu-Studio-Version es ändern, lässt sich das Format über
   `BAMBU_STUDIO_URL_TEMPLATE` anpassen, ohne den Code zu berühren. Der Dialog
   bietet immer auch einen normalen Download an.
-- 3MF-Dateien werden nicht in 3D dargestellt — dort wird das eingebettete
-  Vorschaubild des Slicers gezeigt. Die 3D-Ansicht gibt es für STLs.
+- Enthält eine 3MF keine Geometrie (reine G-Code-Exporte kommen vor), fällt die
+  Ansicht auf das eingebettete Vorschaubild des Slicers zurück.
 - Ein Druckauftrag wird der Bibliothek nur zugeordnet, wenn der Dateiname auf
   dem Drucker zum hochgeladenen Dateinamen passt.
 

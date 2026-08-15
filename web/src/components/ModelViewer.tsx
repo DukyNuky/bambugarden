@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { buildScene, parseStl } from '../lib/three-scene';
+import { buildScene, decodeMesh } from '../lib/three-scene';
 
-/** Interaktive 3D-Vorschau einer STL. Lädt die Datei über den Download-Endpunkt. */
-export default function StlViewer({ fileId }: { fileId: number }) {
+/**
+ * Interaktive 3D-Vorschau für STL und 3MF. Die Geometrie kommt fertig
+ * aufbereitet vom Server — Bambus 3MFs lagern Objekte in eigene Dateien aus,
+ * was der 3MF-Loader von three.js nicht auflösen kann.
+ */
+export default function ModelViewer({
+  fileId,
+  onUnavailable,
+}: {
+  fileId: number;
+  /** Wird gerufen, wenn keine Geometrie ermittelt werden konnte. */
+  onUnavailable?: (reason: string) => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [triangles, setTriangles] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -21,17 +33,27 @@ export default function StlViewer({ fileId }: { fileId: number }) {
     let material: THREE.Material | undefined;
     let observer: ResizeObserver | undefined;
 
+    setLoading(true);
+    setError('');
+
     (async () => {
       try {
-        const response = await fetch(`/api/files/${fileId}/download`, { credentials: 'same-origin' });
-        if (!response.ok) throw new Error('Datei konnte nicht geladen werden');
-        const buffer = await response.arrayBuffer();
-        if (disposed) return;
+        const response = await fetch(`/api/files/${fileId}/mesh`, { credentials: 'same-origin' });
+        if (!response.ok) {
+          const detail = await response.json().catch(() => ({}));
+          throw new Error(detail?.error ?? 'Die 3D-Daten konnten nicht geladen werden');
+        }
 
-        geometry = parseStl(buffer);
+        geometry = decodeMesh(await response.arrayBuffer());
+        if (disposed) {
+          geometry.dispose();
+          return;
+        }
+
+        setTriangles(geometry.getAttribute('position').count / 3);
+
         const width = host.clientWidth || 600;
         const height = host.clientHeight || 450;
-
         const built = buildScene(geometry, width / height);
         material = built.material;
 
@@ -69,10 +91,11 @@ export default function StlViewer({ fileId }: { fileId: number }) {
 
         setLoading(false);
       } catch (err) {
-        if (!disposed) {
-          setError((err as Error).message);
-          setLoading(false);
-        }
+        if (disposed) return;
+        const message = (err as Error).message;
+        setError(message);
+        setLoading(false);
+        onUnavailable?.(message);
       }
     })();
 
@@ -86,6 +109,9 @@ export default function StlViewer({ fileId }: { fileId: number }) {
       renderer?.dispose();
       renderer?.domElement.remove();
     };
+    // onUnavailable absichtlich nicht in den Abhängigkeiten: eine neue
+    // Funktionsreferenz soll die Szene nicht neu aufbauen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileId]);
 
   return (
@@ -96,11 +122,19 @@ export default function StlViewer({ fileId }: { fileId: number }) {
         </div>
       )}
       {error && (
-        <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }} className="faint">
+        <div
+          style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center' }}
+          className="faint"
+        >
           {error}
         </div>
       )}
-      {!loading && !error && <div className="viewer-hint">Ziehen zum Drehen · Scrollen zum Zoomen</div>}
+      {!loading && !error && (
+        <div className="viewer-hint">
+          Ziehen zum Drehen · Scrollen zum Zoomen
+          {triangles > 0 && ` · ${Math.round(triangles).toLocaleString('de-DE')} Dreiecke`}
+        </div>
+      )}
     </div>
   );
 }

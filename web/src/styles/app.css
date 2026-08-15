@@ -492,10 +492,15 @@ label {
   margin-top: auto;
 }
 
-.fav-btn {
+.card-actions {
   position: absolute;
   top: 8px;
   right: 8px;
+  display: flex;
+  gap: 6px;
+}
+
+.card-btn {
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -507,16 +512,33 @@ label {
   place-items: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.14s, background 0.14s;
+  transition: opacity 0.14s, background 0.14s, color 0.14s;
 }
 
-.model-card:hover .fav-btn,
-.fav-btn.on {
+/* Auf Touch-Geräten gibt es kein Hover — dort dauerhaft sichtbar. */
+@media (hover: none) {
+  .card-btn {
+    opacity: 1;
+  }
+}
+
+.model-card:hover .card-btn,
+.card-btn:focus-visible,
+.card-btn.on {
   opacity: 1;
 }
 
-.fav-btn.on {
+.card-btn:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.card-btn.on {
   color: var(--accent);
+}
+
+.card-btn.danger:hover {
+  background: var(--danger);
+  color: #fff;
 }
 
 .chip {

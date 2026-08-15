@@ -1,12 +1,21 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { currentUser, requireUser } from '../lib/auth.js';
+import { extractMesh } from '../lib/mesh.js';
 import { detectKind, parseStl, parseThreeMf } from '../lib/parse.js';
 import { absoluteUrl, bambuStudioUrl, createDownloadToken, verifyDownloadToken } from '../lib/share.js';
-import { deleteFile, deleteThumbnail, safeName, storeBuffer, storeThumbnail } from '../lib/storage.js';
+import {
+  deleteFile,
+  deleteMesh,
+  deleteThumbnail,
+  safeName,
+  storeBuffer,
+  storeThumbnail,
+} from '../lib/storage.js';
 
 type FileRow = {
   id: number;
@@ -194,12 +203,18 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         const models = db
           .prepare(
             `SELECT m.id, m.title, m.description, m.source_url, m.designer, m.license, m.thumb,
-                    m.created_at, m.updated_at,
+                    m.created_at, m.updated_at, m.created_by,
                     u.display_name AS created_by_name,
                     (fav.model_id IS NOT NULL) AS is_favorite,
                     (SELECT COUNT(*) FROM files f WHERE f.model_id = m.id) AS file_count,
                     (SELECT COUNT(*) FROM files f WHERE f.model_id = m.id AND f.kind = '3mf') AS print_ready,
-                    (SELECT COUNT(*) FROM prints p WHERE p.model_id = m.id AND p.status = 'finished') AS print_count
+                    (SELECT COUNT(*) FROM prints p WHERE p.model_id = m.id AND p.status = 'finished') AS print_count,
+                    -- Datei, die "In Bambu Studio öffnen" aus der Übersicht nimmt:
+                    -- fertig geslicte 3MF vor G-Code vor roher STL.
+                    (SELECT f.id FROM files f
+                      WHERE f.model_id = m.id AND f.kind IN ('3mf', 'gcode', 'stl')
+                      ORDER BY CASE f.kind WHEN '3mf' THEN 0 WHEN 'gcode' THEN 1 ELSE 2 END, f.id
+                      LIMIT 1) AS open_file_id
                FROM models m
                LEFT JOIN users u ON u.id = m.created_by
                LEFT JOIN favorites fav ON fav.model_id = m.id AND fav.user_id = ?
@@ -321,7 +336,8 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(403).send({ error: 'Nur der Ersteller oder ein Admin darf löschen' });
       }
 
-      const files = db.prepare('SELECT filename, thumb FROM files WHERE model_id = ?').all(id) as {
+      const files = db.prepare('SELECT id, filename, thumb FROM files WHERE model_id = ?').all(id) as {
+        id: number;
         filename: string;
         thumb: string | null;
       }[];
@@ -330,6 +346,7 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
 
       for (const file of files) {
         await deleteFile(file.filename);
+        await deleteMesh(file.id);
         if (file.thumb) await deleteThumbnail(file.thumb);
       }
       if (model.thumb) await deleteThumbnail(model.thumb);
@@ -441,6 +458,7 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
 
       db.prepare('DELETE FROM files WHERE id = ?').run(id);
       await deleteFile(file.filename);
+      await deleteMesh(file.id);
 
       // Model-Vorschau zurücksetzen, wenn sie an dieser Datei hing.
       if (file.thumb) {
@@ -472,6 +490,43 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         bambuStudioUrl: bambuStudioUrl(downloadUrl, file.orig_name),
         expiresInMinutes: 120,
       };
+    });
+
+    /**
+     * Dreiecksnetz für die 3D-Vorschau. Das Extrahieren aus einer großen 3MF
+     * kostet spürbar Zeit, deshalb wird das Ergebnis im Volume zwischengelegt.
+     */
+    secured.get<{ Params: { id: string } }>('/api/files/:id/mesh', async (request, reply) => {
+      const id = Number(request.params.id);
+      const file = db.prepare('SELECT id, kind, filename FROM files WHERE id = ?').get(id) as
+        | { id: number; kind: string; filename: string }
+        | undefined;
+      if (!file) return reply.code(404).send({ error: 'Datei nicht gefunden' });
+      if (file.kind !== 'stl' && file.kind !== '3mf') {
+        return reply.code(415).send({ error: 'Für diesen Dateityp gibt es keine 3D-Vorschau' });
+      }
+
+      const cachePath = join(config.meshDir, `${file.id}.bgm`);
+      const sendBinary = (payload: Buffer | ReturnType<typeof createReadStream>) =>
+        reply
+          .header('Content-Type', 'application/octet-stream')
+          .header('Cache-Control', 'private, max-age=86400')
+          .send(payload);
+
+      if (existsSync(cachePath)) return sendBinary(createReadStream(cachePath));
+
+      // Erst rechnen, dann Header setzen: im Fehlerfall muss noch JSON
+      // gesendet werden können, damit die Oberfläche aufs Bild zurückfallen kann.
+      let mesh: Buffer;
+      try {
+        mesh = extractMesh(file.kind, await readFile(join(config.filesDir, file.filename)));
+      } catch (error) {
+        request.log.warn({ err: error, fileId: id }, '3D-Vorschau konnte nicht erzeugt werden');
+        return reply.code(422).send({ error: (error as Error).message });
+      }
+
+      await writeFile(cachePath, mesh).catch(() => undefined);
+      return sendBinary(mesh);
     });
 
     secured.get<{ Params: { name: string } }>('/api/thumbs/:name', async (request, reply) => {
