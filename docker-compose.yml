@@ -1,0 +1,57 @@
+name: ${STACK_NAME:-bambugarden}
+
+services:
+  bambugarden:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${IMAGE_NAME:-bambugarden:latest}
+    container_name: ${CONTAINER_NAME:-bambugarden}
+    hostname: ${CONTAINER_NAME:-bambugarden}
+    restart: unless-stopped
+
+    ports:
+      # Nur der linke (externe) Port wird über die .env gesteuert.
+      - "${EXTERNAL_PORT:-8420}:8080"
+
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+      # Beim allerersten Start wird dieser Admin angelegt. Bleibt das Passwort
+      # leer, erzeugt der Container eins und schreibt es einmalig ins Log.
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+
+      # Muss über Neustarts stabil bleiben, sonst werden alle Sessions ungültig.
+      # Leer lassen ist in Ordnung: dann liegt das Secret im Volume.
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+      # Auf true stellen, sobald die Instanz hinter HTTPS läuft.
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+
+      # Von außen erreichbare Adresse. Wird für die "In Bambu Studio öffnen"-
+      # Links gebraucht, weil Bambu Studio die Datei selbst herunterlädt.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      BAMBU_STUDIO_URL_TEMPLATE: ${BAMBU_STUDIO_URL_TEMPLATE:-bambustudio://open?file={url}&name={name}}
+
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-512}
+      FETCH_WISHLIST_METADATA: ${FETCH_WISHLIST_METADATA:-true}
+
+    volumes:
+      - bambugarden-data:/data
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  bambugarden-data:
+    name: ${VOLUME_NAME:-bambugarden-data}

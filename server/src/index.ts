@@ -1,0 +1,113 @@
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import Fastify from 'fastify';
+import { config } from './config.js';
+import { db } from './db/index.js';
+import { hashPassword } from './lib/auth.js';
+import { printerManager } from './printer/manager.js';
+import { adminRoutes } from './routes/admin.js';
+import { authRoutes } from './routes/auth.js';
+import { modelRoutes } from './routes/models.js';
+import { printerRoutes } from './routes/printers.js';
+import { statsRoutes } from './routes/stats.js';
+import { wishlistRoutes } from './routes/wishlist.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+const app = Fastify({
+  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  bodyLimit: 2 * 1024 * 1024,
+  trustProxy: true,
+});
+
+/**
+ * Beim allerersten Start einen Admin anlegen. Ohne ADMIN_PASSWORD wird ein
+ * Zufallspasswort erzeugt und einmalig ins Log geschrieben.
+ */
+async function seedAdmin(): Promise<void> {
+  const count = db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number };
+  if (count.n > 0) return;
+
+  const password = config.adminPassword || Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  db.prepare(
+    "INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, 'admin')",
+  ).run(config.adminUser, config.adminUser, await hashPassword(password));
+
+  if (config.adminPassword) {
+    app.log.info(`Admin "${config.adminUser}" angelegt (Passwort aus ADMIN_PASSWORD).`);
+  } else {
+    app.log.warn(
+      `Admin "${config.adminUser}" angelegt. Generiertes Passwort: ${password} — bitte sofort ändern.`,
+    );
+  }
+}
+
+async function main(): Promise<void> {
+  await seedAdmin();
+
+  await app.register(cookie, { secret: config.sessionSecret });
+  await app.register(multipart, {
+    limits: {
+      fileSize: config.maxUploadMb * 1024 * 1024,
+      files: 30,
+      fieldSize: 64 * 1024,
+    },
+  });
+
+  await app.register(authRoutes);
+  await app.register(adminRoutes);
+  await app.register(modelRoutes);
+  await app.register(wishlistRoutes);
+  await app.register(printerRoutes);
+  await app.register(statsRoutes);
+
+  app.get('/api/health', async () => ({ ok: true, version: '0.1.0' }));
+
+  // Gebautes Frontend ausliefern; im Dev-Modus übernimmt das der Vite-Server.
+  const webDir = process.env.WEB_DIR ?? findWebDir();
+  if (webDir) {
+    await app.register(fastifyStatic, { root: webDir, index: ['index.html'] });
+
+    // SPA-Fallback: alles, was keine API-Route ist, bekommt die index.html.
+    app.setNotFoundHandler((request, reply) => {
+      if (request.url.startsWith('/api/')) {
+        return reply.code(404).send({ error: 'Unbekannter Endpunkt' });
+      }
+      return reply.sendFile('index.html');
+    });
+  } else {
+    app.log.warn('Kein Frontend-Build gefunden — es wird nur die API bereitgestellt.');
+  }
+
+  printerManager.start();
+
+  await app.listen({ port: config.port, host: config.host });
+  app.log.info(`BambuGarden läuft auf http://${config.host}:${config.port}`);
+}
+
+function findWebDir(): string | null {
+  const candidates = [
+    resolve(here, '../public'), // Container: /app/dist/index.js -> /app/public
+    resolve(here, '../../public'),
+    resolve(here, '../../web/dist'), // Monorepo-Build ohne Container
+    join(process.cwd(), 'public'),
+  ];
+  return candidates.find((dir) => existsSync(join(dir, 'index.html'))) ?? null;
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    app.log.info('Herunterfahren …');
+    printerManager.stop();
+    app.close().then(() => process.exit(0));
+  });
+}
+
+main().catch((error) => {
+  app.log.error(error);
+  process.exit(1);
+});

@@ -1,0 +1,167 @@
+# BambuGarden
+
+Selbstgehostete Verwaltung für 3D-Druck-Dateien: STL- und 3MF-Bibliothek,
+MakerWorld-Wunschliste für Mitbewohner und Freunde, Live-Status und
+Druckstatistik für Bambu-Lab-Drucker.
+
+Läuft als **ein Container** mit SQLite im Volume — gedacht für einen Portainer-Stack
+im Heimnetz.
+
+---
+
+## Was es kann
+
+**Bibliothek**
+- STL, 3MF, G-Code und Bilder hochladen, zu „Models“ gruppieren, taggen, suchen, favorisieren
+- Aus Bambu-3MFs werden automatisch Druckzeit, Filamentgewicht, Filamenttyp,
+  Schichthöhe und das eingebettete Vorschaubild gelesen
+- Aus STLs werden Dreieckszahl und Bauraum-Maße gelesen; das Vorschaubild rendert
+  der Browser beim Upload
+- Interaktive 3D-Vorschau für STLs
+
+**In Bambu Studio öffnen**
+- Ein Klick öffnet die 3MF über das `bambustudio://`-Protokoll direkt im Slicer
+- Der dahinterliegende Download-Link ist signiert und läuft nach 2 Stunden ab —
+  nötig, weil Bambu Studio die Datei selbst herunterlädt und dabei keine
+  Session-Cookies mitschickt
+
+**Wunschliste**
+- Andere Nutzer legen MakerWorld-Links ab; Titel, Bild, Designer und Lizenz
+  kommen automatisch über die offene MakerWorld-API
+- Abstimmung per Daumen hoch, Status `offen / eingeplant / gedruckt / abgelehnt`
+  (Status setzen dürfen nur Admins)
+
+**Drucker**
+- Anbindung wahlweise über **LAN-Modus** (MQTT direkt zum Drucker) oder
+  **Bambu Cloud** — pro Drucker umschaltbar
+- Live: Fortschritt, Schicht, Restzeit, Düsen-/Bett-/Kammertemperatur, Lüfter,
+  AMS-Fächer mit Farbe und Füllstand
+- Steuerung: Pause, Fortsetzen, Abbrechen, Kammerlicht
+- Jeder Druckauftrag wird automatisch mitgeschrieben und — wenn der Dateiname
+  passt — mit dem Model in der Bibliothek verknüpft
+
+**Statistik**
+- Druckzeit gesamt, Erfolgsquote, Filamentverbrauch, Drucke pro Monat,
+  meistgedruckte Models, Auswertung pro Drucker
+
+**Benutzer**
+- Kein offener Zugang: Konten entstehen ausschließlich über Einladungscodes,
+  die ein Admin erzeugt
+
+---
+
+## Installation in Portainer
+
+### Stack aus dem Repository
+
+1. Portainer → **Stacks** → **Add stack** → **Repository**
+2. Repository-URL: `https://github.com/DukyNuky/bambugarden.git`, Compose-Pfad: `docker-compose.yml`
+3. Unter **Environment variables** mindestens setzen:
+
+   | Variable | Beispiel | Bedeutung |
+   |---|---|---|
+   | `EXTERNAL_PORT` | `8420` | Port auf dem Host |
+   | `PUBLIC_URL` | `http://192.168.1.10:8420` | Adresse, unter der die Instanz erreichbar ist |
+   | `ADMIN_PASSWORD` | `…` | Passwort des ersten Admins |
+   | `SESSION_SECRET` | `openssl rand -hex 32` | konstant halten, sonst fliegen alle Logins raus |
+
+4. **Deploy the stack**
+
+Alle weiteren Variablen und ihre Vorgabewerte stehen in [`.env.example`](.env.example).
+
+`PUBLIC_URL` ist wichtig: Bambu Studio läuft auf deinem Rechner und muss die
+Datei selbst herunterladen können. Steht dort `localhost`, findet Bambu Studio
+nichts.
+
+### Ohne Portainer
+
+```bash
+git clone https://github.com/DukyNuky/bambugarden.git
+cd bambugarden
+cp .env.example .env      # anpassen
+docker compose up -d --build
+docker compose logs -f    # beim ersten Start steht hier ggf. das Admin-Passwort
+```
+
+Bleibt `ADMIN_PASSWORD` leer, erzeugt der Container beim allerersten Start ein
+Zufallspasswort und schreibt es einmalig ins Log.
+
+---
+
+## Drucker einrichten
+
+### LAN-Modus (empfohlen)
+
+Am Drucker: **Einstellungen → Allgemein → LAN-Modus**. Dort stehen IP-Adresse,
+Seriennummer und der achtstellige Access-Code. Diese drei Werte trägst du in
+BambuGarden unter *Drucker → Drucker hinzufügen* ein.
+
+Funktioniert ohne Bambu-Konto und ohne Internet. Der Container muss den Drucker
+im Netzwerk erreichen können — bei der Standard-Bridge im Compose ist das der Fall,
+solange der Docker-Host selbst den Drucker erreicht.
+
+### Bambu Cloud
+
+Anmeldung mit E-Mail und Passwort des Bambu-Kontos; bei aktivierter
+Zwei-Faktor-Bestätigung fragt der Dialog anschließend nach dem Code aus der
+E-Mail. Danach lässt sich der Drucker aus der Geräteliste auswählen.
+
+Die Cloud-API ist von Bambu **nicht offiziell dokumentiert**. Sie funktioniert
+auch von unterwegs, kann aber durch Updates auf Bambu-Seite brechen. Für den
+Betrieb zuhause ist der LAN-Modus die stabilere Wahl.
+
+---
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev        # API auf :8080, Vite mit Proxy auf :5173
+```
+
+Für den lokalen Start ohne Container:
+
+```bash
+DATA_DIR=./data ADMIN_PASSWORD=geheim123 npm run dev
+```
+
+```
+server/src/
+  routes/     API-Endpunkte (auth, admin, models, wishlist, printers, stats)
+  printer/    MQTT-Anbindung: manager.ts (Zustand + Historie), cloud.ts (Login), types.ts
+  lib/        Auth, Datei-Ablage, 3MF/STL-Parser, signierte Links, Link-Metadaten
+  db/         SQLite-Schema
+web/src/
+  pages/      Bibliothek, Model-Detail, Wunschliste, Drucker, Statistik, Verwaltung
+  components/ Layout, Upload-Dialog, 3D-Viewer, Diagramm, Modal, Icons
+  lib/        API-Client, Auth-Context, SSE-Live-Status, three.js-Szene
+```
+
+Build prüfen: `npm run build`
+
+---
+
+## Bekannte Grenzen
+
+- **Printables und Thingiverse** beantworten Abrufe vom Server aus mit `403`
+  (Bot-Schutz). Für solche Links wird ein Titel aus der URL abgeleitet, den man
+  im Dialog überschreiben kann. MakerWorld-Links werden vollständig aufgelöst.
+- Das Schema `bambustudio://` ist nicht dokumentiert. Sollte eine künftige
+  Bambu-Studio-Version es ändern, lässt sich das Format über
+  `BAMBU_STUDIO_URL_TEMPLATE` anpassen, ohne den Code zu berühren. Der Dialog
+  bietet immer auch einen normalen Download an.
+- 3MF-Dateien werden nicht in 3D dargestellt — dort wird das eingebettete
+  Vorschaubild des Slicers gezeigt. Die 3D-Ansicht gibt es für STLs.
+- Ein Druckauftrag wird der Bibliothek nur zugeordnet, wenn der Dateiname auf
+  dem Drucker zum hochgeladenen Dateinamen passt.
+
+## Sicherheit
+
+Die App ist für den Betrieb im eigenen Netz gedacht. Wenn sie aus dem Internet
+erreichbar sein soll: hinter einen Reverse Proxy mit HTTPS setzen und
+`SECURE_COOKIE=true` sowie `PUBLIC_URL` auf die öffentliche Adresse setzen.
+
+Passwörter liegen scrypt-gehasht in der Datenbank, Sessions sind HMAC-signierte
+Cookies. Drucker-Zugangsdaten stehen im Klartext in der SQLite-Datei, weil sie
+für die MQTT-Anmeldung im Original gebraucht werden — das Volume entsprechend
+behandeln.

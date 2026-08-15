@@ -1,0 +1,184 @@
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers:
+      init?.body instanceof FormData
+        ? init.headers
+        : { 'Content-Type': 'application/json', ...init?.headers },
+  });
+
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : {};
+
+  if (!response.ok) {
+    throw new ApiError(data?.error ?? `Fehler ${response.status}`, response.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>(path),
+  post: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
+  patch: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  upload: <T>(path: string, form: FormData) => request<T>(path, { method: 'POST', body: form }),
+};
+
+// ---------- Typen ----------
+
+export type User = {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'user';
+};
+
+export type ModelSummary = {
+  id: number;
+  title: string;
+  description: string;
+  source_url: string | null;
+  designer: string | null;
+  license: string | null;
+  thumb: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by_name: string | null;
+  is_favorite: number;
+  file_count: number;
+  print_ready: number;
+  print_count: number;
+  tags: string[];
+};
+
+export type StoredFileMeta = {
+  triangles?: number;
+  bbox?: { x: number; y: number; z: number };
+  totalPrediction?: number;
+  totalWeight?: number;
+  layerHeight?: number;
+  filamentTypes?: string[];
+  printerModel?: string;
+  plates?: { index: number; prediction?: number; weight?: number; objects: string[] }[];
+};
+
+export type StoredFile = {
+  id: number;
+  model_id: number;
+  orig_name: string;
+  kind: 'stl' | '3mf' | 'gcode' | 'image' | 'other';
+  size: number;
+  thumb: string | null;
+  meta: StoredFileMeta;
+  created_at: string;
+};
+
+export type PrintRecord = {
+  id: number;
+  printer_id: number | null;
+  printer_name: string | null;
+  task_name: string;
+  gcode_file: string | null;
+  model_id: number | null;
+  model_title: string | null;
+  model_thumb: string | null;
+  status: 'running' | 'finished' | 'failed' | 'cancelled';
+  started_at: string;
+  finished_at: string | null;
+  duration_s: number | null;
+  layers_total: number | null;
+};
+
+export type WishItem = {
+  id: number;
+  url: string;
+  title: string;
+  image_url: string | null;
+  designer: string | null;
+  notes: string;
+  status: 'open' | 'planned' | 'printed' | 'rejected';
+  model_id: number | null;
+  model_title: string | null;
+  created_by: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  votes: number;
+  voted: number;
+};
+
+export type AmsTray = {
+  id: string;
+  type: string;
+  color: string;
+  remain: number;
+  active: boolean;
+};
+
+export type PrinterStatus = {
+  online: boolean;
+  state: string;
+  progress: number;
+  remainingMinutes: number;
+  layer: number;
+  totalLayers: number;
+  taskName: string;
+  gcodeFile: string;
+  nozzleTemp: number;
+  nozzleTarget: number;
+  bedTemp: number;
+  bedTarget: number;
+  chamberTemp: number | null;
+  fanSpeed: number;
+  speedLevel: number;
+  lightOn: boolean;
+  wifiSignal: string;
+  errorCode: number;
+  ams: AmsTray[];
+  updatedAt: string;
+};
+
+export type Printer = {
+  id: number;
+  name: string;
+  model: string;
+  mode: 'lan' | 'cloud';
+  host: string | null;
+  serial: string;
+  cloud_region: 'eu' | 'cn';
+  cloud_email: string | null;
+  enabled: boolean;
+  has_credentials: boolean;
+  status: PrinterStatus | null;
+  lastError: string | null;
+};
+
+export type Stats = {
+  totals: {
+    models: number;
+    files: number;
+    bytes: number;
+    wishes_open: number;
+    prints_finished: number;
+    prints_failed: number;
+    prints_running: number;
+    print_seconds: number;
+    filament_grams: number;
+  };
+  byMonth: { month: string; total: number; finished: number; failed: number; seconds: number }[];
+  topModels: { id: number; title: string; thumb: string | null; prints: number; seconds: number }[];
+  byPrinter: { id: number; name: string; total: number; finished: number; failed: number; seconds: number }[];
+  byUser: { name: string; models: number; wishes: number }[];
+  topTags: { name: string; count: number }[];
+};

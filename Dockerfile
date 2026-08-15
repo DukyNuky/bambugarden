@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+
+# Debian statt Alpine: better-sqlite3 liefert für glibc fertige Binaries,
+# unter musl müsste bei jedem Build neu kompiliert werden.
+FROM node:22-bookworm-slim AS base
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+# --- Frontend und Server übersetzen ---
+FROM base AS build
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY server/package.json server/
+COPY web/package.json web/
+RUN npm install
+COPY . .
+RUN npm run build --workspace=web && npm run build --workspace=server
+
+# --- Produktionsabhängigkeiten separat, damit das Image schlank bleibt ---
+FROM base AS proddeps
+WORKDIR /app
+COPY server/package.json ./package.json
+RUN npm install --omit=dev --no-audit --no-fund
+
+# --- Laufzeit ---
+FROM node:22-bookworm-slim AS runtime
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    DATA_DIR=/data \
+    PORT=8080 \
+    HOST=0.0.0.0
+
+RUN groupadd --system --gid 1001 bambu \
+  && useradd --system --uid 1001 --gid bambu bambu \
+  && mkdir -p /data \
+  && chown -R bambu:bambu /data
+
+COPY --from=proddeps /app/node_modules ./node_modules
+COPY --from=build /app/server/dist ./dist
+COPY --from=build /app/web/dist ./public
+COPY server/package.json ./package.json
+
+USER bambu
+EXPOSE 8080
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "dist/index.js"]

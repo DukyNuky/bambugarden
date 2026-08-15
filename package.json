@@ -1,0 +1,18 @@
+{
+  "name": "bambugarden",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Zentrale Verwaltung für STL/3MF Dateien, MakerWorld-Wunschliste und Bambu Lab Drucker-Tracking",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=server & npm run dev --workspace=web",
+    "build": "npm run build --workspace=web && npm run build --workspace=server",
+    "start": "npm run start --workspace=server"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
