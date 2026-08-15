@@ -25,14 +25,14 @@ im Heimnetz.
 - Auf der Kachel erscheinen beim Überfahren Favorit, „In Bambu Studio öffnen“
   und Löschen
 
-**In Bambu Studio öffnen**
-- Erreichbar aus der Übersicht (Kachel), in der Dateiliste jeder Datei und über
-  das Panel auf der Model-Seite
-- Geslicte 3MFs landen direkt auf der Platte, **STLs öffnen sich zum Slicen**
-- Ein Klick öffnet die Datei über das `bambustudio://`-Protokoll direkt im Slicer
-- Der dahinterliegende Download-Link ist signiert und läuft nach 2 Stunden ab —
-  nötig, weil Bambu Studio die Datei selbst herunterlädt und dabei keine
-  Session-Cookies mitschickt
+**Dateien zum Drucken holen**
+- Erreichbar aus der Übersicht (Kachel), an jeder Datei in der Liste und über
+  das Panel auf der Model-Seite — 3MF, G-Code und STL
+- Standardmäßig wird die Datei heruntergeladen; ein Doppelklick öffnet sie über
+  die Dateizuordnung in Bambu Studio
+- Der `bambustudio://`-Aufruf lässt sich in den Einstellungen aktivieren,
+  funktioniert bei selbstgehosteten Instanzen aber nicht — siehe *Bekannte Grenzen*
+- Zum Teilen gibt es signierte Download-Links, die nach 2 Stunden ablaufen
 
 **Wunschliste**
 - Andere Nutzer legen MakerWorld-Links ab; Titel, Bild, Designer und Lizenz
@@ -185,10 +185,12 @@ Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
 - **Printables und Thingiverse** beantworten Abrufe vom Server aus mit `403`
   (Bot-Schutz). Für solche Links wird ein Titel aus der URL abgeleitet, den man
   im Dialog überschreiben kann. MakerWorld-Links werden vollständig aufgelöst.
-- Das Schema `bambustudio://` ist nicht dokumentiert. Sollte eine künftige
-  Bambu-Studio-Version es ändern, lässt sich das Format über
-  `BAMBU_STUDIO_URL_TEMPLATE` anpassen, ohne den Code zu berühren. Der Dialog
-  bietet immer auch einen normalen Download an.
+- **`bambustudio://` funktioniert nicht mit selbstgehosteten Instanzen.** Bambu
+  Studio lädt darüber nur von seinen eigenen Servern (MakerWorld) und bricht bei
+  fremden Adressen mit „bitte laden Sie die Datei herunter und importieren Sie
+  sie“ ab. Das ist eine Prüfung in Bambu Studio selbst und von einer Webseite
+  aus nicht umgehbar. Deshalb ist der Download die Vorgabe. Das URL-Format
+  bleibt über `BAMBU_STUDIO_URL_TEMPLATE` anpassbar, falls sich das ändert.
 - Enthält eine 3MF keine Geometrie (reine G-Code-Exporte kommen vor), fällt die
   Ansicht auf das eingebettete Vorschaubild des Slicers zurück.
 - Ein Druckauftrag wird der Bibliothek nur zugeordnet, wenn der Dateiname auf

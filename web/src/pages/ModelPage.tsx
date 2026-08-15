@@ -15,7 +15,7 @@ import {
 import Modal from '../components/Modal';
 import ShareDialog from '../components/ShareDialog';
 import { api, type ModelSummary, type PrintRecord, type StoredFile } from '../lib/api';
-import { openInBambuStudio, type ShareLink } from '../lib/bambu';
+import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
 import { formatBytes, formatDate, formatDuration, formatDateTime } from '../lib/format';
 
 // three.js macht den Großteil des Bundles aus und wird nur hier gebraucht.
@@ -91,7 +91,8 @@ export default function ModelPage() {
   async function handleOpen(file: StoredFile) {
     setBusyFile(file.id);
     try {
-      setShare(await openInBambuStudio(file.id));
+      // Im Download-Modus läuft der Download bereits, dann gibt es keinen Dialog.
+      setShare(await openPrintFile(file.id));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -131,6 +132,7 @@ export default function ModelPage() {
     .filter((f) => OPENABLE.has(f.kind))
     .sort((a, b) => (a.kind === 'stl' ? 1 : 0) - (b.kind === 'stl' ? 1 : 0));
   const viewableFiles = files.filter((f) => VIEWABLE.has(f.kind));
+  const protocolMode = getOpenMode() === 'protocol';
   const showViewer = Boolean(preview && VIEWABLE.has(preview.kind) && !noGeometry.has(preview.id));
   // Zur gewählten Datei gehörendes Bild bevorzugen, sonst das des Models.
   const previewImage = preview?.thumb ?? model.thumb;
@@ -249,7 +251,7 @@ export default function ModelPage() {
           {openable.length > 0 && (
             <div className="panel">
               <div className="panel-title">
-                <h2>In Bambu Studio öffnen</h2>
+                <h2>{protocolMode ? 'In Bambu Studio öffnen' : 'Zum Drucken holen'}</h2>
                 {printReady.length > 0 && (
                   <span className="faint" style={{ fontSize: 12 }}>
                     {printReady.length} druckfertig
@@ -286,8 +288,18 @@ export default function ModelPage() {
               </div>
 
               <div className="faint" style={{ fontSize: 11.5, marginTop: 10 }}>
-                Ruft <span className="mono">bambustudio://</span> auf. Geslicte 3MFs landen direkt auf
-                der Platte, STLs öffnen sich zum Slicen.
+                {protocolMode ? (
+                  <>
+                    Ruft <span className="mono">bambustudio://</span> auf. Bambu Studio lehnt
+                    Adressen außerhalb seiner eigenen Server allerdings ab — dann auf Download
+                    umstellen.
+                  </>
+                ) : (
+                  <>
+                    Lädt die Datei herunter; ein Doppelklick öffnet sie in Bambu Studio. Der direkte
+                    Protokoll-Aufruf lässt sich in den Einstellungen aktivieren.
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -332,11 +344,13 @@ export default function ModelPage() {
                     className="btn btn-ghost btn-icon"
                     onClick={() => handleOpen(file)}
                     disabled={busyFile === file.id}
-                    aria-label="In Bambu Studio öffnen"
+                    aria-label={protocolMode ? 'In Bambu Studio öffnen' : 'Zum Drucken herunterladen'}
                     title={
-                      file.kind === 'stl'
-                        ? 'Zum Slicen in Bambu Studio öffnen'
-                        : 'In Bambu Studio öffnen'
+                      protocolMode
+                        ? 'In Bambu Studio öffnen'
+                        : file.kind === 'stl'
+                          ? 'Zum Slicen herunterladen'
+                          : 'Druckfertige Datei herunterladen'
                     }
                     style={{ color: 'var(--accent)' }}
                   >

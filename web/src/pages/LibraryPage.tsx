@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconLibrary, IconPlus, IconSearch, IconSlice, IconStar, IconTrash } from '../components/Icons';
+import {
+  IconDownload,
+  IconLibrary,
+  IconPlus,
+  IconSearch,
+  IconSlice,
+  IconStar,
+  IconTrash,
+} from '../components/Icons';
 import ShareDialog from '../components/ShareDialog';
 import UploadDialog from '../components/UploadDialog';
 import { api, type ModelSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { openInBambuStudio, type ShareLink } from '../lib/bambu';
+import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
 import { relativeTime } from '../lib/format';
 
 function ModelCard({
@@ -22,6 +30,12 @@ function ModelCard({
   onOpenInStudio: (model: ModelSummary) => void;
 }) {
   const navigate = useNavigate();
+  const studioTitle =
+    getOpenMode() === 'protocol'
+      ? 'In Bambu Studio öffnen'
+      : model.print_ready > 0
+        ? 'Druckfertige Datei herunterladen'
+        : 'Datei zum Slicen herunterladen';
 
   return (
     <article className="model-card" onClick={() => navigate(`/model/${model.id}`)}>
@@ -40,14 +54,10 @@ function ModelCard({
                 event.stopPropagation();
                 onOpenInStudio(model);
               }}
-              aria-label="In Bambu Studio öffnen"
-              title={
-                model.print_ready > 0
-                  ? 'Druckfertige 3MF in Bambu Studio öffnen'
-                  : 'Zum Slicen in Bambu Studio öffnen'
-              }
+              aria-label={studioTitle}
+              title={studioTitle}
             >
-              <IconSlice size={14} />
+              {getOpenMode() === 'protocol' ? <IconSlice size={14} /> : <IconDownload size={14} />}
             </button>
           )}
 
@@ -168,7 +178,8 @@ export default function LibraryPage() {
   async function openInStudio(model: ModelSummary) {
     if (!model.open_file_id) return;
     try {
-      setShare(await openInBambuStudio(model.open_file_id));
+      // Liefert nur im Protokoll-Modus einen Link; sonst läuft der Download schon.
+      setShare(await openPrintFile(model.open_file_id));
     } catch (err) {
       setError((err as Error).message);
     }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { VersionPanel } from '../components/VersionBadge';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { getOpenMode, setOpenMode, type OpenMode } from '../lib/bambu';
 import { initials } from '../lib/format';
 
 export default function SettingsPage() {
@@ -12,6 +13,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [openMode, setOpenModeState] = useState<OpenMode>(getOpenMode);
 
   async function changePassword(event: React.FormEvent) {
     event.preventDefault();
@@ -118,14 +120,40 @@ export default function SettingsPage() {
           <div className="panel-title">
             <h2>Bambu Studio</h2>
           </div>
-          <div className="muted" style={{ fontSize: 13 }}>
-            Die Schaltfläche „Drucken“ auf einer Model-Seite ruft das Protokoll{' '}
-            <span className="mono">bambustudio://</span> auf. Damit das funktioniert, muss Bambu Studio
-            auf dem Rechner installiert sein, von dem aus du die Seite öffnest — und der Browser fragt
-            beim ersten Mal nach, ob er die Anwendung starten darf.
+
+          <div className="field">
+            <label htmlFor="open-mode">Was passiert beim Klick auf ein Druckfile?</label>
+            <select
+              id="open-mode"
+              value={openMode}
+              onChange={(e) => {
+                const next = e.target.value as OpenMode;
+                setOpenModeState(next);
+                setOpenMode(next);
+              }}
+            >
+              <option value="download">Datei herunterladen (empfohlen)</option>
+              <option value="protocol">bambustudio:// aufrufen</option>
+            </select>
           </div>
-          <div className="faint" style={{ fontSize: 12, marginTop: 10 }}>
-            Klappt der direkte Aufruf nicht, bietet der Dialog immer einen normalen Download-Link an.
+
+          {openMode === 'download' ? (
+            <div className="muted" style={{ fontSize: 13 }}>
+              Die Datei wird heruntergeladen; ein Doppelklick öffnet sie über die Dateizuordnung in
+              Bambu Studio. Ein Klick mehr, dafür zuverlässig.
+            </div>
+          ) : (
+            <div className="alert alert-error" style={{ marginBottom: 0 }}>
+              Bambu Studio lädt über <span className="mono">bambustudio://</span> nur von seinen
+              eigenen Servern (MakerWorld) und lehnt selbstgehostete Adressen mit dem Hinweis ab,
+              die Datei manuell herunterzuladen. Diese Einstellung ist deshalb nur sinnvoll, wenn
+              eine künftige Bambu-Studio-Version das ändert.
+            </div>
+          )}
+
+          <div className="faint" style={{ fontSize: 11.5, marginTop: 12 }}>
+            Die Einstellung gilt nur für diesen Browser. Das URL-Format des Protokolls lässt sich
+            serverseitig über <span className="mono">BAMBU_STUDIO_URL_TEMPLATE</span> anpassen.
           </div>
         </div>
       </div>
