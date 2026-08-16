@@ -11,6 +11,7 @@ import {
   IconPlus,
   IconPrinter,
   IconRefresh,
+  IconSpool,
   IconStop,
   IconTrash,
 } from '../components/Icons';
@@ -29,6 +30,7 @@ import {
   stateLabel,
 } from '../lib/format';
 import { useLive } from '../lib/live';
+import { useToast } from '../lib/toast';
 
 /** Obergrenzen nur für die Balkenlänge, wenn der Drucker kein Ziel meldet. */
 const TEMP_SCALE: Record<string, number> = { Düse: 300, Bett: 110, Kammer: 60 };
@@ -99,17 +101,44 @@ function PrinterCard({
   error,
   lastPrint,
   onReauth,
+  onSynced,
 }: {
   printer: Printer;
   status?: PrinterStatus;
   error?: string | null;
   lastPrint?: PrintRecord;
   onReauth: (printer: Printer) => void;
+  onSynced: () => void;
 }) {
   const { user } = useAuth();
   const { reload } = useLive();
+  const toast = useToast();
   const [busy, setBusy] = useState('');
   const [commandError, setCommandError] = useState('');
+
+  /** Holt Filamentgewichte für Drucke, die nicht aus der Bibliothek kamen. */
+  async function syncTasks() {
+    setBusy('sync');
+    setCommandError('');
+    try {
+      const result = await api.post<{ checked: number; updated: number; grams: number }>(
+        `/api/printers/${printer.id}/sync-tasks`,
+      );
+      toast(
+        result.updated > 0
+          ? `${result.updated} Drucke ergänzt — ${result.grams} g Filament nachgetragen.`
+          : result.checked === 0
+            ? 'Alle Drucke haben schon ein Gewicht.'
+            : `Kein passender Auftrag in der Cloud gefunden (${result.checked} offen).`,
+        result.updated > 0 ? 'ok' : 'info',
+      );
+      if (result.updated > 0) onSynced();
+    } catch (err) {
+      setCommandError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
 
   const state = status?.state ?? 'UNKNOWN';
   const online = status?.online ?? false;
@@ -160,6 +189,16 @@ function PrinterCard({
 
         {user?.role === 'admin' && (
           <div className="row" style={{ gap: 6 }}>
+            {printer.mode === 'cloud' && (
+              <button
+                className="btn btn-ghost btn-icon"
+                onClick={syncTasks}
+                disabled={busy !== ''}
+                title="Filamentverbrauch aus der Bambu-Cloud nachtragen"
+              >
+                <IconSpool size={15} className={busy === 'sync' ? 'spin' : ''} />
+              </button>
+            )}
             <button
               className="btn btn-ghost btn-icon"
               onClick={() => send('refresh')}
@@ -525,13 +564,14 @@ export default function PrintersPage() {
   const [adding, setAdding] = useState(false);
   const [reauth, setReauth] = useState<Printer | null>(null);
   const [prints, setPrints] = useState<PrintRecord[]>([]);
+  const [printsKey, setPrintsKey] = useState(0);
 
   useEffect(() => {
     api
       .get<{ prints: PrintRecord[] }>('/api/prints?limit=25')
       .then((data) => setPrints(data.prints))
       .catch(() => undefined);
-  }, [statuses]);
+  }, [statuses, printsKey]);
 
   const online = printers.filter((p) => statuses[p.id]?.online).length;
   const running = printers.filter((p) => statuses[p.id]?.state === 'RUNNING').length;
@@ -575,6 +615,7 @@ export default function PrintersPage() {
               error={errors[printer.id] ?? printer.lastError}
               lastPrint={prints.find((p) => p.printer_id === printer.id && p.status !== 'running')}
               onReauth={setReauth}
+              onSynced={() => setPrintsKey((key) => key + 1)}
             />
           ))}
         </div>
@@ -593,6 +634,7 @@ export default function PrintersPage() {
                   <th>Drucker</th>
                   <th>Start</th>
                   <th>Dauer</th>
+                  <th>Filament</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -616,6 +658,12 @@ export default function PrintersPage() {
                     <td className="muted">{print.printer_name ?? '–'}</td>
                     <td className="muted">{formatDateTime(print.started_at)}</td>
                     <td className="muted">{formatDuration(print.duration_s)}</td>
+                    <td
+                      className="muted"
+                      title={print.weight_g !== null ? 'aus der Bambu-Cloud' : 'aus den Slicer-Daten der Bibliotheksdatei'}
+                    >
+                      {print.filament_g !== null ? `${Math.round(print.filament_g)} g` : '–'}
+                    </td>
                     <td>
                       <span
                         className={`status-pill status-${

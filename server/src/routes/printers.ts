@@ -10,6 +10,7 @@ import {
   type CloudRegion,
 } from '../printer/cloud.js';
 import { printerManager, type PrinterRow } from '../printer/manager.js';
+import { syncPrinterTasks } from '../printer/taskSync.js';
 
 /** Zugangsdaten dürfen die API nie verlassen. */
 function publicPrinter(row: PrinterRow) {
@@ -82,10 +83,14 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
       const limit = Math.min(Number(request.query.limit) || 100, 500);
       const prints = db
         .prepare(
-          `SELECT p.*, pr.name AS printer_name, m.title AS model_title, m.thumb AS model_thumb
+          // filament_g wie in der Statistik: erst das aus der Cloud nachgetragene
+          // Gewicht, sonst die Slicer-Angabe der verknüpften Bibliotheksdatei.
+          `SELECT p.*, pr.name AS printer_name, m.title AS model_title, m.thumb AS model_thumb,
+                  COALESCE(p.weight_g, json_extract(f.meta, '$.totalWeight')) AS filament_g
              FROM prints p
              LEFT JOIN printers pr ON pr.id = p.printer_id
              LEFT JOIN models m ON m.id = p.model_id
+             LEFT JOIN files f ON f.id = p.file_id
             ORDER BY p.started_at DESC LIMIT ?`,
         )
         .all(limit);
@@ -224,6 +229,18 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
         return { ok: true };
       },
     );
+
+    /**
+     * Filamentgewichte aus der Bambu-Cloud nachtragen. Läuft ohnehin
+     * regelmäßig im Hintergrund; hier von Hand anstoßbar.
+     */
+    adminOnly.post<{ Params: { id: string } }>('/api/printers/:id/sync-tasks', async (request, reply) => {
+      try {
+        return await syncPrinterTasks(Number(request.params.id));
+      } catch (error) {
+        return reply.code(400).send({ error: (error as Error).message });
+      }
+    });
 
     // --- Bambu-Cloud-Anmeldung (dreistufig: Login → ggf. Code → Geräte) ---
 

@@ -111,6 +111,94 @@ export async function cloudDevices(
   return data?.devices ?? [];
 }
 
+// ---------- Druckaufträge ----------
+
+export type CloudTaskFilament = { type: string; color: string; grams: number };
+
+/** Ein abgeschlossener Auftrag, wie ihn die Cloud kennt — auf das Nötige reduziert. */
+export type CloudTask = {
+  id: string;
+  title: string;
+  deviceId: string;
+  /** Epoch-Millisekunden, oder null wenn die Cloud nichts geliefert hat. */
+  startTime: number | null;
+  endTime: number | null;
+  /** Vom Slicer berechnetes Filamentgewicht des Auftrags in Gramm. */
+  grams: number | null;
+  seconds: number | null;
+  filaments: CloudTaskFilament[];
+};
+
+function toEpoch(value: unknown): number | null {
+  if (typeof value !== 'string' || !value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+function positive(value: unknown): number | null {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+function normalizeTask(hit: any): CloudTask {
+  // Pro AMS-Fach steht drin, wie viel Gramm daraus gezogen wurden.
+  const filaments: CloudTaskFilament[] = (Array.isArray(hit?.amsDetailMapping) ? hit.amsDetailMapping : [])
+    .map((entry: any) => ({
+      type: String(entry?.targetFilamentType || entry?.filamentType || '').toUpperCase(),
+      color: typeof entry?.targetColor === 'string' ? `#${entry.targetColor.slice(0, 6)}` : '',
+      grams: positive(entry?.weight) ?? 0,
+    }))
+    .filter((entry: CloudTaskFilament) => entry.grams > 0);
+
+  const summed = filaments.reduce((total, entry) => total + entry.grams, 0);
+
+  return {
+    id: String(hit?.id ?? ''),
+    title: String(hit?.title ?? ''),
+    deviceId: String(hit?.deviceId ?? ''),
+    startTime: toEpoch(hit?.startTime),
+    endTime: toEpoch(hit?.endTime),
+    // Das Gesamtgewicht steht meist direkt am Auftrag; sonst die Fächer summieren.
+    grams: positive(hit?.weight) ?? (summed > 0 ? Math.round(summed * 100) / 100 : null),
+    seconds: positive(hit?.costTime) === null ? null : Math.round(Number(hit.costTime)),
+    filaments,
+  };
+}
+
+/**
+ * Die eigenen Druckaufträge aus der Cloud. Enthält Gewicht und Druckzeit, die
+ * über MQTT nie gemeldet werden — damit lässt sich der Filamentverbrauch auch
+ * für Drucke nachtragen, die direkt aus Bambu Studio kamen.
+ */
+export async function cloudTasks(
+  region: CloudRegion,
+  accessToken: string,
+  options: { deviceId?: string; limit?: number } = {},
+): Promise<CloudTask[]> {
+  const params = new URLSearchParams({ limit: String(Math.min(options.limit ?? 50, 100)) });
+  if (options.deviceId) params.set('deviceId', options.deviceId);
+
+  const response = await fetch(`${apiBase(region)}/v1/user-service/my/tasks?${params}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'User-Agent': 'bambu-network-agent/01.09.05.01',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('Cloud-Token abgelaufen — bitte den Cloud-Zugang des Druckers erneuern');
+  }
+  if (!response.ok) {
+    throw new Error(`Druckaufträge nicht abrufbar (HTTP ${response.status})`);
+  }
+
+  const data = (await response.json()) as { hits?: unknown[] };
+  const hits = Array.isArray(data?.hits) ? data.hits : [];
+  return hits.map(normalizeTask).filter((task) => task.id !== '');
+}
+
 /**
  * Der MQTT-Benutzername der Cloud ist "u_<uid>". Bei JWT-förmigen Access-Tokens
  * steht die uid direkt in den Claims — darauf ist aber kein Verlass, Bambu gibt

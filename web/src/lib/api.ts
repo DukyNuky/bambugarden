@@ -112,6 +112,10 @@ export type PrintRecord = {
   finished_at: string | null;
   duration_s: number | null;
   layers_total: number | null;
+  /** Aus der Bambu-Cloud nachgetragen; null, solange nichts zugeordnet wurde. */
+  weight_g: number | null;
+  /** Gewicht wie in der Statistik: Cloud-Wert, sonst Slicer-Angabe der Datei. */
+  filament_g: number | null;
 };
 
 export type WishItem = {

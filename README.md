@@ -63,10 +63,17 @@ im Heimnetz.
 - Steuerung: Pause, Fortsetzen, Abbrechen, Kammerlicht
 - Jeder Druckauftrag wird automatisch mitgeschrieben und — wenn der Dateiname
   passt — mit dem Model in der Bibliothek verknüpft
+- **Cloud-Modus:** der Filamentverbrauch wird aus den Auftragsdaten der
+  Bambu-Cloud nachgetragen. Damit zählen auch Drucke mit, die direkt aus Bambu
+  Studio kamen und nicht in der Bibliothek liegen — über MQTT meldet der
+  Drucker kein Gewicht. Das läuft nach jedem Druck und zusätzlich halbstündlich;
+  der Knopf mit der Filamentrolle in der Druckerkachel stößt es von Hand an
 
 **Statistik**
 - Druckzeit gesamt, Erfolgsquote, Filamentverbrauch, Drucke pro Monat,
   meistgedruckte Models, Auswertung pro Drucker
+- Das Filamentgewicht kommt aus der Bambu-Cloud, sonst aus den Slicer-Daten der
+  verknüpften Bibliotheksdatei; gezählt werden nur abgeschlossene Drucke
 
 **Benutzer**
 - Kein offener Zugang: Konten entstehen ausschließlich über Einladungscodes,

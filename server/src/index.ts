@@ -9,6 +9,7 @@ import { config } from './config.js';
 import { db } from './db/index.js';
 import { hashPassword } from './lib/auth.js';
 import { printerManager } from './printer/manager.js';
+import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { helperRoutes } from './routes/helper.js';
@@ -118,6 +119,8 @@ async function main(): Promise<void> {
   }
 
   printerManager.start();
+  // Trägt Filamentgewichte aus der Bambu-Cloud nach (nur Cloud-Drucker).
+  startTaskSync(app.log);
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(
@@ -139,6 +142,7 @@ function findWebDir(): string | null {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     app.log.info('Herunterfahren …');
+    stopTaskSync();
     printerManager.stop();
     app.close().then(() => process.exit(0));
   });

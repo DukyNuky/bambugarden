@@ -241,6 +241,11 @@ class PrinterManager extends EventEmitter {
               duration_s = CAST((julianday('now') - julianday(started_at)) * 86400 AS INTEGER)
         WHERE id = ?`,
     ).run(finalStatus, open.id);
+
+    // Anlass für den Filament-Abgleich mit der Cloud (siehe taskSync).
+    if (finalStatus === 'finished') {
+      this.emit('print-finished', { printerId: conn.row.id, printId: open.id });
+    }
   }
 
   private findOpenPrint(
