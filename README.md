@@ -11,6 +11,15 @@ im Heimnetz.
 
 ## Was es kann
 
+**Startseite**
+- Einwurfbox für Wünsche: MakerWorld-Link einfügen, Vorschau prüfen, fertig —
+  mehrere Links auf einmal werden erkannt und gemeinsam eingetragen
+- Live-Kachel je Drucker mit Fortschritt, Restzeit, voraussichtlicher Endzeit
+  und den Farben, die gerade im AMS stecken
+- „Der Drucker in Zahlen“: Druckzeit, verdrucktes Filament samt Länge,
+  gestapelte Schichten, Erfolgsquote, Bibliotheks- und Wunschstand
+- Die anstehenden Wünsche nach Stimmen sortiert, direkt von hier abstimmbar
+
 **Bibliothek**
 - STL, 3MF, G-Code und Bilder hochladen — beim Import umschaltbar:
   **Projekt** (alle Dateien in ein Model) oder **Einzeln** (jede Datei wird ein
@@ -47,8 +56,10 @@ im Heimnetz.
 **Drucker**
 - Anbindung wahlweise über **LAN-Modus** (MQTT direkt zum Drucker) oder
   **Bambu Cloud** — pro Drucker umschaltbar
-- Live: Fortschritt, Schicht, Restzeit, Düsen-/Bett-/Kammertemperatur, Lüfter,
-  AMS-Fächer mit Farbe und Füllstand
+- Live: Fortschritt als Ring, Schicht, Restzeit und voraussichtliche Endzeit,
+  Düsen-/Bett-/Kammertemperatur mit Aufheiz-Anzeige, Lüfter
+- AMS-Fächer als Spulen: Farbe, Farbname, Materialtyp, Restbestand und das
+  gerade aktive Fach; offline bleiben die letzten Werte gedimmt stehen
 - Steuerung: Pause, Fortsetzen, Abbrechen, Kammerlicht
 - Jeder Druckauftrag wird automatisch mitgeschrieben und — wenn der Dateiname
   passt — mit dem Model in der Bibliothek verknüpft

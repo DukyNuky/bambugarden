@@ -13,12 +13,20 @@ export async function statsRoutes(app: FastifyInstance): Promise<void> {
            (SELECT COUNT(*) FROM files) AS files,
            (SELECT COALESCE(SUM(size), 0) FROM files) AS bytes,
            (SELECT COUNT(*) FROM wishlist WHERE status = 'open') AS wishes_open,
+           (SELECT COUNT(*) FROM wishlist) AS wishes_total,
            (SELECT COUNT(*) FROM prints WHERE status = 'finished') AS prints_finished,
            (SELECT COUNT(*) FROM prints WHERE status = 'failed') AS prints_failed,
            (SELECT COUNT(*) FROM prints WHERE status = 'running') AS prints_running,
-           (SELECT COALESCE(SUM(duration_s), 0) FROM prints WHERE status = 'finished') AS print_seconds`,
+           (SELECT COALESCE(SUM(duration_s), 0) FROM prints WHERE status = 'finished') AS print_seconds,
+           (SELECT COALESCE(SUM(layers_total), 0) FROM prints WHERE status = 'finished') AS layers,
+           (SELECT COALESCE(MAX(duration_s), 0) FROM prints WHERE status = 'finished') AS longest_print_s`,
       )
       .get() as Record<string, number>;
+
+    /** Für „seit X Tagen dabei“ auf der Startseite. */
+    const firstPrint = db.prepare("SELECT MIN(started_at) AS at FROM prints").get() as {
+      at: string | null;
+    };
 
     /**
      * Filamentverbrauch kommt aus den Slicer-Metadaten der gedruckten 3MF —
@@ -87,7 +95,11 @@ export async function statsRoutes(app: FastifyInstance): Promise<void> {
       .all();
 
     return {
-      totals: { ...totals, filament_grams: Math.round(filament.grams) },
+      totals: {
+        ...totals,
+        filament_grams: Math.round(filament.grams),
+        first_print_at: firstPrint.at,
+      },
       byMonth,
       topModels,
       byPrinter,

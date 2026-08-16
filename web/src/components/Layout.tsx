@@ -5,6 +5,7 @@ import { initials, stateLabel } from '../lib/format';
 import { LiveProvider, useLive } from '../lib/live';
 import { ToastProvider } from '../lib/toast';
 import {
+  IconHome,
   IconLibrary,
   IconLogout,
   IconMenu,
@@ -31,7 +32,7 @@ function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <div className="brand">
+      <NavLink to="/" className="brand">
         <div className="brand-mark">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round">
             <path d="M12 3l9 5v8l-9 5-9-5V8z" />
@@ -39,9 +40,14 @@ function Sidebar() {
           </svg>
         </div>
         <div className="brand-name">BambuGarden</div>
-      </div>
+      </NavLink>
 
       <nav className="nav">
+        <NavLink to="/" end className={link} style={{ marginTop: 12 }}>
+          <IconHome size={17} />
+          <span>Start</span>
+        </NavLink>
+
         <div className="nav-label">Sammlung</div>
         <NavLink to="/bibliothek" className={link}>
           <IconLibrary size={17} />
@@ -149,7 +155,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               >
                 <IconMenu size={18} />
               </button>
-              <div className="topbar-brand">BambuGarden</div>
+              <NavLink to="/" className="topbar-brand">
+                BambuGarden
+              </NavLink>
               <ActivePrintTicker />
             </header>
             <main className="content">{children}</main>

@@ -183,11 +183,15 @@ export type Stats = {
     files: number;
     bytes: number;
     wishes_open: number;
+    wishes_total: number;
     prints_finished: number;
     prints_failed: number;
     prints_running: number;
     print_seconds: number;
     filament_grams: number;
+    layers: number;
+    longest_print_s: number;
+    first_print_at: string | null;
   };
   byMonth: { month: string; total: number; finished: number; failed: number; seconds: number }[];
   topModels: { id: number; title: string; thumb: string | null; prints: number; seconds: number }[];

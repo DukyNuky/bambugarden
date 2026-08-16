@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
+import { AmsStrip } from '../components/Ams';
 import {
   IconBulb,
-  IconClock,
+  IconFan,
+  IconFile,
+  IconFlame,
+  IconLayers,
   IconPause,
   IconPlay,
   IconPlus,
@@ -12,18 +16,78 @@ import {
 } from '../components/Icons';
 import { CloudLoginForm, useCloudLogin } from '../components/CloudLogin';
 import Modal from '../components/Modal';
+import ProgressRing from '../components/ProgressRing';
 import { api, type Printer, type PrinterStatus, type PrintRecord } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { formatDateTime, formatDuration, formatMinutes, relativeTime, stateClass, stateLabel } from '../lib/format';
+import {
+  formatDateTime,
+  formatDuration,
+  formatEta,
+  formatMinutes,
+  relativeTime,
+  stateClass,
+  stateLabel,
+} from '../lib/format';
 import { useLive } from '../lib/live';
 
-function Stat({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
+/** Obergrenzen nur für die Balkenlänge, wenn der Drucker kein Ziel meldet. */
+const TEMP_SCALE: Record<string, number> = { Düse: 300, Bett: 110, Kammer: 60 };
+
+function TempMetric({
+  label,
+  value,
+  target,
+}: {
+  label: string;
+  value: number;
+  target?: number;
+}) {
+  const scale = target && target > 0 ? target : (TEMP_SCALE[label] ?? 100);
+  const fraction = Math.max(0, Math.min(1, value / scale));
+  const heating = Boolean(target && target > 0 && value < target - 2);
+
   return (
-    <div className="stat">
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">
-        {value}
-        {unit && <span className="stat-unit">{unit}</span>}
+    <div className={`metric${heating ? ' heating' : ''}`}>
+      <div className="metric-head">
+        <IconFlame size={13} className="metric-icon" />
+        <span className="metric-label">{label}</span>
+      </div>
+      <div className="metric-value">
+        {Math.round(value)}
+        <span className="metric-unit">°C</span>
+        {target !== undefined && target > 0 && <span className="metric-target">→ {Math.round(target)}°</span>}
+      </div>
+      <div className="metric-bar">
+        <div className="metric-bar-fill" style={{ width: `${fraction * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function FanMetric({ speed }: { speed: number }) {
+  // Je schneller der Lüfter, desto kürzer die Umdrehung — 0 % steht still.
+  const duration = speed > 0 ? Math.max(0.35, 2.4 - (speed / 100) * 2.1) : 0;
+
+  return (
+    <div className="metric">
+      <div className="metric-head">
+        <span
+          className="metric-icon"
+          style={{
+            display: 'inline-flex',
+            ...(duration ? { animation: `spin ${duration}s linear infinite` } : null),
+          }}
+        >
+          <IconFan size={13} />
+        </span>
+        <span className="metric-label">Lüfter</span>
+      </div>
+      <div className="metric-value">
+        {speed}
+        <span className="metric-unit">%</span>
+      </div>
+      <div className="metric-bar">
+        <div className="metric-bar-fill" style={{ width: `${Math.min(100, speed)}%` }} />
       </div>
     </div>
   );
@@ -33,11 +97,13 @@ function PrinterCard({
   printer,
   status,
   error,
+  lastPrint,
   onReauth,
 }: {
   printer: Printer;
   status?: PrinterStatus;
   error?: string | null;
+  lastPrint?: PrintRecord;
   onReauth: (printer: Printer) => void;
 }) {
   const { user } = useAuth();
@@ -48,6 +114,9 @@ function PrinterCard({
   const state = status?.state ?? 'UNKNOWN';
   const online = status?.online ?? false;
   const running = state === 'RUNNING' || state === 'PAUSE';
+  const tone = state === 'PAUSE' ? 'warn' : state === 'FAILED' ? 'danger' : online ? 'accent' : 'muted';
+  const layerFraction =
+    status && status.totalLayers > 0 ? Math.min(1, status.layer / status.totalLayers) : 0;
 
   async function send(command: string) {
     setBusy(command);
@@ -68,33 +137,42 @@ function PrinterCard({
   }
 
   return (
-    <div className="printer-card">
+    <div className={`printer-card state-${(online && stateClass(state)) || 'offline'}${running ? ' is-running' : ''}`}>
       <div className="printer-head">
-        <span className={`status-dot ${online ? stateClass(state) : ''}`} />
+        <div className={`printer-mark${running ? ' live' : ''}`}>
+          <IconPrinter size={19} />
+        </div>
+
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="row" style={{ gap: 8 }}>
-            <strong>{printer.name}</strong>
-            <span className="faint" style={{ fontSize: 12 }}>
-              {printer.model} · {printer.mode === 'lan' ? `LAN ${printer.host ?? ''}` : 'Cloud'}
+          <div className="row" style={{ gap: 9 }}>
+            <strong style={{ fontSize: 15 }}>{printer.name}</strong>
+            <span className={`state-pill ${(online && stateClass(state)) || 'offline'}`}>
+              <span className={`status-dot ${online ? stateClass(state) : ''}`} />
+              {online ? stateLabel(state) : 'Offline'}
             </span>
           </div>
           <div className="faint" style={{ fontSize: 11.5 }}>
-            {online ? stateLabel(state) : 'Offline'}
+            {printer.model} · {printer.mode === 'lan' ? `LAN ${printer.host ?? ''}` : 'Cloud'}
             {status?.updatedAt && ` · Stand ${relativeTime(status.updatedAt)}`}
+            {status?.wifiSignal && ` · WLAN ${status.wifiSignal}`}
           </div>
         </div>
 
         {user?.role === 'admin' && (
           <div className="row" style={{ gap: 6 }}>
-            <button className="btn btn-ghost btn-icon" onClick={() => send('refresh')} disabled={!online || busy !== ''} title="Status neu abfragen">
+            <button
+              className="btn btn-ghost btn-icon"
+              onClick={() => send('refresh')}
+              disabled={!online || busy !== ''}
+              title="Status neu abfragen"
+            >
               <IconRefresh size={15} className={busy === 'refresh' ? 'spin' : ''} />
             </button>
             <button
-              className="btn btn-ghost btn-icon"
+              className={`btn btn-ghost btn-icon${status?.lightOn ? ' light-on' : ''}`}
               onClick={() => send(status?.lightOn ? 'light_off' : 'light_on')}
               disabled={!online || busy !== ''}
               title="Kammerlicht schalten"
-              style={status?.lightOn ? { color: 'var(--accent)' } : undefined}
             >
               <IconBulb size={15} />
             </button>
@@ -119,73 +197,100 @@ function PrinterCard({
         {commandError && <div className="alert alert-error" style={{ margin: 0 }}>{commandError}</div>}
 
         {running && status && (
-          <div>
-            <div className="row" style={{ marginBottom: 8 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {status.taskName || status.gcodeFile || 'Unbenannter Druck'}
-                </div>
-                <div className="faint" style={{ fontSize: 12 }}>
-                  Schicht {status.layer} von {status.totalLayers || '?'} · noch {formatMinutes(status.remainingMinutes)}
-                </div>
+          <div className="printer-hero">
+            <ProgressRing
+              value={status.progress}
+              size={132}
+              stroke={11}
+              tone={tone}
+              sub={state === 'PAUSE' ? 'pausiert' : 'fertig'}
+            />
+
+            <div className="printer-hero-info">
+              <div className="printer-hero-task" title={status.taskName || status.gcodeFile}>
+                {status.taskName || status.gcodeFile || 'Unbenannter Druck'}
               </div>
-              <div style={{ fontSize: 22, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                {status.progress}
-                <span className="stat-unit">%</span>
+
+              <div className="hero-chips">
+                <span className="hero-chip">
+                  <IconLayers size={13} />
+                  Schicht {status.layer}
+                  <span className="faint">/ {status.totalLayers || '?'}</span>
+                </span>
+                <span className="hero-chip">noch {formatMinutes(status.remainingMinutes)}</span>
+                <span className="hero-chip accent">fertig gegen {formatEta(status.remainingMinutes)}</span>
               </div>
+
+              <div className="layer-bar" title={`${Math.round(layerFraction * 100)} % der Schichten`}>
+                <div
+                  className={`layer-bar-fill${state === 'RUNNING' ? ' animated' : ''}`}
+                  style={{ width: `${Math.max(layerFraction, status.progress / 100) * 100}%` }}
+                />
+              </div>
+
+              {user?.role === 'admin' && (
+                <div className="row" style={{ gap: 8, marginTop: 2 }}>
+                  {state === 'PAUSE' ? (
+                    <button className="btn btn-primary" onClick={() => send('resume')} disabled={busy !== ''}>
+                      <IconPlay size={14} />
+                      Fortsetzen
+                    </button>
+                  ) : (
+                    <button className="btn" onClick={() => send('pause')} disabled={busy !== ''}>
+                      <IconPause size={14} />
+                      Pausieren
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-danger"
+                    onClick={() => confirm('Druck wirklich abbrechen?') && send('stop')}
+                    disabled={busy !== ''}
+                  >
+                    <IconStop size={14} />
+                    Abbrechen
+                  </button>
+                </div>
+              )}
             </div>
-            <div className="progress-track">
-              <div className="progress-fill" style={{ width: `${status.progress}%` }} />
+          </div>
+        )}
+
+        {online && !running && (
+          <div className="printer-idle">
+            <div>
+              <div style={{ fontWeight: 600 }}>
+                {state === 'FINISH' ? 'Druck fertig — Platte ist frei zu räumen' : 'Bereit für den nächsten Auftrag'}
+              </div>
+              {lastPrint && (
+                <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
+                  Zuletzt: {lastPrint.model_title ?? lastPrint.task_name} ·{' '}
+                  {formatDuration(lastPrint.duration_s)} · {relativeTime(lastPrint.started_at)}
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {status && (
-          <div className="stat-grid">
-            <Stat label="Düse" value={Math.round(status.nozzleTemp)} unit={`/ ${Math.round(status.nozzleTarget)} °C`} />
-            <Stat label="Bett" value={Math.round(status.bedTemp)} unit={`/ ${Math.round(status.bedTarget)} °C`} />
-            {status.chamberTemp !== null && <Stat label="Kammer" value={Math.round(status.chamberTemp)} unit="°C" />}
-            <Stat label="Lüfter" value={status.fanSpeed} unit="%" />
-            {status.wifiSignal && <Stat label="WLAN" value={status.wifiSignal} />}
+          // Offline bleiben die zuletzt gemeldeten Werte stehen, aber gedimmt —
+          // sie sind ein Standbild, kein Live-Wert.
+          <div className={`metric-grid${online ? '' : ' stale'}`}>
+            <TempMetric label="Düse" value={status.nozzleTemp} target={status.nozzleTarget} />
+            <TempMetric label="Bett" value={status.bedTemp} target={status.bedTarget} />
+            {status.chamberTemp !== null && <TempMetric label="Kammer" value={status.chamberTemp} />}
+            <FanMetric speed={status.fanSpeed} />
           </div>
         )}
 
         {status && status.ams.length > 0 && (
-          <div>
-            <div className="stat-label" style={{ marginBottom: 8 }}>AMS</div>
-            <div className="ams-row">
-              {status.ams.map((tray) => (
-                <div className={`ams-tray${tray.active ? ' active' : ''}`} key={tray.id}>
-                  <span className="spool" style={{ color: tray.color }} />
-                  <span>{tray.type}</span>
-                  {tray.remain >= 0 && <span className="faint">{tray.remain}%</span>}
-                </div>
-              ))}
+          <div className="ams-block">
+            <div className="ams-block-head">
+              <span className="stat-label">AMS · Filament</span>
+              <span className="faint" style={{ fontSize: 11.5 }}>
+                {status.ams.filter((t) => t.type && t.type !== 'leer').length} von {status.ams.length} Fächern belegt
+              </span>
             </div>
-          </div>
-        )}
-
-        {user?.role === 'admin' && running && (
-          <div className="row" style={{ gap: 8 }}>
-            {state === 'PAUSE' ? (
-              <button className="btn btn-primary" onClick={() => send('resume')} disabled={busy !== ''}>
-                <IconPlay size={14} />
-                Fortsetzen
-              </button>
-            ) : (
-              <button className="btn" onClick={() => send('pause')} disabled={busy !== ''}>
-                <IconPause size={14} />
-                Pausieren
-              </button>
-            )}
-            <button
-              className="btn btn-danger"
-              onClick={() => confirm('Druck wirklich abbrechen?') && send('stop')}
-              disabled={busy !== ''}
-            >
-              <IconStop size={14} />
-              Abbrechen
-            </button>
+            <AmsStrip trays={status.ams} />
           </div>
         )}
 
@@ -428,12 +533,19 @@ export default function PrintersPage() {
       .catch(() => undefined);
   }, [statuses]);
 
+  const online = printers.filter((p) => statuses[p.id]?.online).length;
+  const running = printers.filter((p) => statuses[p.id]?.state === 'RUNNING').length;
+
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Drucker</h1>
-          <div className="page-sub">Live-Status und Druckhistorie</div>
+          <div className="page-sub">
+            {printers.length > 0
+              ? `${printers.length} eingerichtet · ${online} online · ${running} am Drucken`
+              : 'Live-Status und Druckhistorie'}
+          </div>
         </div>
         {user?.role === 'admin' && (
           <button className="btn btn-primary" onClick={() => setAdding(true)}>
@@ -454,13 +566,14 @@ export default function PrintersPage() {
           </div>
         </div>
       ) : (
-        <div className="stack" style={{ gap: 16 }}>
+        <div className="stack" style={{ gap: 18 }}>
           {printers.map((printer) => (
             <PrinterCard
               key={printer.id}
               printer={printer}
               status={statuses[printer.id]}
               error={errors[printer.id] ?? printer.lastError}
+              lastPrint={prints.find((p) => p.printer_id === printer.id && p.status !== 'running')}
               onReauth={setReauth}
             />
           ))}
@@ -487,9 +600,15 @@ export default function PrintersPage() {
                 {prints.map((print) => (
                   <tr key={print.id}>
                     <td>
-                      <div className="row" style={{ gap: 8 }}>
-                        <IconClock size={14} className="faint" />
-                        <span style={{ maxWidth: 340, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div className="row" style={{ gap: 10 }}>
+                        {print.model_thumb ? (
+                          <img className="print-thumb" src={`/api/thumbs/${print.model_thumb}`} alt="" loading="lazy" />
+                        ) : (
+                          <div className="print-thumb placeholder">
+                            <IconFile size={13} className="faint" />
+                          </div>
+                        )}
+                        <span style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {print.model_title ?? print.task_name}
                         </span>
                       </div>

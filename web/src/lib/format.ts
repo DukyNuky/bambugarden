@@ -18,6 +18,28 @@ export function formatMinutes(minutes: number): string {
   return formatDuration(minutes * 60);
 }
 
+/** Uhrzeit, zu der ein laufender Druck fertig wird — „gegen 18:42“. */
+export function formatEta(minutes: number): string {
+  if (!minutes || minutes < 0) return '–';
+  const done = new Date(Date.now() + minutes * 60_000);
+  const time = done.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const sameDay = done.toDateString() === new Date().toDateString();
+  return sameDay ? `${time} Uhr` : `morgen ${time} Uhr`;
+}
+
+/**
+ * Filamentlänge aus dem Gewicht: 1,75 mm Durchmesser, PLA mit 1,24 g/cm³.
+ * Ein Meter wiegt damit rund 2,98 g. Für PETG/ABS liegt es leicht daneben,
+ * als Hausnummer auf der Startseite reicht es.
+ */
+export function filamentMeters(grams: number): number {
+  return grams / 2.98;
+}
+
+export function formatNumber(value: number, digits = 0): string {
+  return value.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 /** SQLite liefert "YYYY-MM-DD HH:MM:SS" in UTC — ohne das Z läge die Zeit daneben. */
 export function parseSqlDate(value: string): Date {
   return new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`);

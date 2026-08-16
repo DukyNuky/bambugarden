@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import { useAuth } from './lib/auth';
 import AdminPage from './pages/AdminPage';
+import HomePage from './pages/HomePage';
 import LibraryPage from './pages/LibraryPage';
 import LoginPage from './pages/LoginPage';
 import ModelPage from './pages/ModelPage';
@@ -26,7 +27,7 @@ export default function App() {
   return (
     <Layout>
       <Routes>
-        <Route path="/" element={<Navigate to="/bibliothek" replace />} />
+        <Route path="/" element={<HomePage />} />
         <Route path="/bibliothek" element={<LibraryPage />} />
         <Route path="/model/:id" element={<ModelPage />} />
         <Route path="/wunschliste" element={<WishlistPage />} />
@@ -34,7 +35,7 @@ export default function App() {
         <Route path="/statistik" element={<StatsPage />} />
         <Route path="/einstellungen" element={<SettingsPage />} />
         {user.role === 'admin' && <Route path="/verwaltung" element={<AdminPage />} />}
-        <Route path="*" element={<Navigate to="/bibliothek" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>
   );

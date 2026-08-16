@@ -222,6 +222,73 @@ export const IconLink = (p: IconProps) =>
 
 export const IconCheck = (p: IconProps) => svg(<path d="M20 6 9 17l-5-5" />, p);
 
+export const IconHome = (p: IconProps) =>
+  svg(
+    <>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+      <path d="M9.5 21v-6h5v6" />
+    </>,
+    p,
+  );
+
+/** Filamentrolle — Nabe mit Wickel, in AMS-Listen und auf den Zahlenkacheln. */
+export const IconSpool = (p: IconProps) =>
+  svg(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 3v3.5M21 12h-3.5M12 21v-3.5M3 12h3.5" />
+    </>,
+    p,
+  );
+
+export const IconLayers = (p: IconProps) =>
+  svg(
+    <>
+      <path d="m12 3 9 4.5-9 4.5-9-4.5L12 3z" />
+      <path d="m3 12 9 4.5L21 12M3 16.5 12 21l9-4.5" />
+    </>,
+    p,
+  );
+
+export const IconFlame = (p: IconProps) =>
+  svg(
+    <path d="M12 22c3.9 0 6.5-2.5 6.5-6 0-3.6-2.8-5.7-4.2-9.4-.3-.8-1.4-.8-1.8-.1-.9 1.7-2 2.7-3.4 4.1C7.1 12.4 5.5 14 5.5 16c0 3.5 2.6 6 6.5 6z" />,
+    p,
+  );
+
+export const IconFan = (p: IconProps) =>
+  svg(
+    <>
+      <circle cx="12" cy="12" r="2" />
+      <path d="M12 10c0-3.5-1-6-3.5-6S5 7 8.5 9.2c1.6 1 3.5.8 3.5.8z" />
+      <path d="M14 12c3.5 0 6-1 6-3.5S17 5 14.8 8.5c-1 1.6-.8 3.5-.8 3.5z" />
+      <path d="M12 14c0 3.5 1 6 3.5 6s3.5-3-.5-5.2c-1.6-1-3-.8-3-.8z" />
+      <path d="M10 12c-3.5 0-6 1-6 3.5S7 19 9.2 15.5c1-1.6.8-3.5.8-3.5z" />
+    </>,
+    p,
+  );
+
+export const IconTrophy = (p: IconProps) =>
+  svg(
+    <>
+      <path d="M7 4h10v5a5 5 0 0 1-10 0V4z" />
+      <path d="M7 6H4.5a2.5 2.5 0 0 0 2.8 2.5M17 6h2.5a2.5 2.5 0 0 1-2.8 2.5" />
+      <path d="M12 14v3M9 21h6M10 17h4" />
+    </>,
+    p,
+  );
+
+export const IconSparkle = (p: IconProps) =>
+  svg(
+    <>
+      <path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z" />
+      <path d="M18.5 16.5 19 18l1.5.5L19 19l-.5 1.5-.5-1.5L16.5 18l1.5-.5.5-1z" />
+    </>,
+    p,
+  );
+
 export const IconCopy = (p: IconProps) =>
   svg(
     <>

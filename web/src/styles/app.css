@@ -14,6 +14,8 @@
   --accent-hover: #12c957;
   --accent-dim: rgba(0, 174, 66, 0.14);
   --accent-text: #0b0b0c;
+  /* Zweite Grünstufe nur für Verläufe und Glanzkanten. */
+  --accent-2: #4fe08b;
 
   --text: #e9e9ec;
   --text-muted: #9a9aa3;
@@ -22,6 +24,7 @@
   --warn: #f0a02c;
   --danger: #e5484d;
   --info: #4a9eff;
+  --violet: #8b7be8;
 
   --radius: 8px;
   --radius-lg: 12px;
@@ -678,6 +681,42 @@ label {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
+  position: relative;
+}
+
+/* Farbiger Streifen an der Oberkante zeigt den Zustand schon aus dem Augenwinkel. */
+.printer-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--border-strong);
+}
+
+.printer-card.state-running::before {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent));
+  background-size: 200% 100%;
+  animation: slide-sheen 3s linear infinite;
+}
+.printer-card.state-pause::before {
+  background: var(--warn);
+}
+.printer-card.state-failed::before {
+  background: var(--danger);
+}
+.printer-card.state-idle::before {
+  background: var(--info);
+}
+
+.printer-card.is-running {
+  border-color: rgba(0, 174, 66, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 174, 66, 0.06), 0 10px 34px rgba(0, 0, 0, 0.35);
+}
+
+@keyframes slide-sheen {
+  to {
+    background-position: 200% 0;
+  }
 }
 
 .printer-head {
@@ -686,6 +725,65 @@ label {
   gap: 12px;
   padding: 15px 18px;
   border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent);
+}
+
+.printer-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.printer-mark.live {
+  background: linear-gradient(135deg, var(--accent), #00833a);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 0 0 4px var(--accent-dim);
+}
+
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 7px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--panel);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.state-pill.running {
+  background: var(--accent-dim);
+  border-color: rgba(0, 174, 66, 0.35);
+  color: var(--accent);
+}
+.state-pill.pause {
+  background: rgba(240, 160, 44, 0.13);
+  border-color: rgba(240, 160, 44, 0.35);
+  color: var(--warn);
+}
+.state-pill.failed {
+  background: rgba(229, 72, 77, 0.12);
+  border-color: rgba(229, 72, 77, 0.35);
+  color: var(--danger);
+}
+.state-pill.idle {
+  background: rgba(74, 158, 255, 0.12);
+  border-color: rgba(74, 158, 255, 0.3);
+  color: var(--info);
+}
+
+.btn.light-on {
+  color: var(--warn);
+  background: rgba(240, 160, 44, 0.12);
 }
 
 .status-dot {
@@ -741,16 +839,263 @@ label {
   transition: width 0.5s ease;
 }
 
+/* ---------- Fortschrittsring ---------- */
+
+.progress-ring {
+  position: relative;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.progress-ring svg {
+  display: block;
+}
+
+.progress-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.progress-ring-value {
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  display: flex;
+  align-items: baseline;
+}
+
+.progress-ring-unit {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 500;
+  margin-left: 1px;
+}
+
+.progress-ring-sub {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-weight: 600;
+}
+
+/* ---------- Live-Kopf einer Druckerkachel ---------- */
+
+.printer-hero {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(0, 174, 66, 0.1), transparent 60%),
+    var(--panel);
+  border: 1px solid var(--border);
+}
+
+.printer-hero-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.printer-hero-task {
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-chip.accent {
+  border-color: rgba(0, 174, 66, 0.3);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.layer-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.layer-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Laufende Drucke bekommen eine wandernde Schraffur — Standbild vs. Bewegung. */
+.layer-bar-fill.animated {
+  background-image: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0.22) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0.22) 75%,
+    transparent 75%
+  );
+  background-size: 18px 18px;
+  animation: layer-stripes 0.9s linear infinite;
+}
+
+@keyframes layer-stripes {
+  to {
+    background-position: 18px 0;
+  }
+}
+
+.printer-idle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}
+
+/* ---------- Messwerte ---------- */
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 12px;
+}
+
+.metric-grid.stale {
+  opacity: 0.5;
+}
+
+.metric-grid.stale .metric-bar-fill,
+.metric-grid.stale .metric-icon {
+  filter: grayscale(1);
+  animation: none;
+}
+
+.metric {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px 11px;
+}
+
+.metric-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-faint);
+}
+
+.metric-icon {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.metric.heating .metric-icon {
+  color: var(--warn);
+  animation: flicker 1.4s ease-in-out infinite;
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.metric-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-weight: 600;
+}
+
+.metric-value {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin: 3px 0 7px;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.metric-unit {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.metric-target {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.metric-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.metric-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.6s ease;
+}
+
+.metric.heating .metric-bar-fill {
+  background: linear-gradient(90deg, var(--warn), #ffd27a);
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
   gap: 12px;
-}
-
-.stat {
-  background: var(--panel);
-  border-radius: var(--radius);
-  padding: 11px 13px;
 }
 
 .stat-label {
@@ -761,14 +1106,6 @@ label {
   font-weight: 600;
 }
 
-.stat-value {
-  font-size: 19px;
-  font-weight: 650;
-  margin-top: 3px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-}
-
 .stat-unit {
   font-size: 12px;
   color: var(--text-muted);
@@ -776,33 +1113,143 @@ label {
   margin-left: 2px;
 }
 
-.ams-row {
-  display: flex;
-  gap: 9px;
-  flex-wrap: wrap;
+/* ---------- AMS: Farben und Restbestand ---------- */
+
+.ams-block {
+  display: grid;
+  gap: 11px;
 }
 
-.ams-tray {
+.ams-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ams-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ams-slot {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 11px;
-  border-radius: var(--radius);
+  gap: 11px;
+  padding: 9px 14px 9px 10px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   border: 1px solid var(--border);
-  font-size: 12px;
+  min-width: 148px;
+  transition: border-color 0.15s, background 0.15s;
 }
 
-.ams-tray.active {
-  border-color: var(--accent);
+.ams-slot.active {
+  border-color: rgba(0, 174, 66, 0.55);
+  background: linear-gradient(135deg, var(--accent-dim), var(--panel) 65%);
 }
 
-.spool {
-  width: 16px;
-  height: 16px;
+.ams-strip.compact {
+  gap: 7px;
+}
+
+.ams-strip.compact .ams-slot {
+  min-width: 0;
+  padding: 4px;
   border-radius: 50%;
-  border: 3px solid currentColor;
+  background: transparent;
+  border-color: transparent;
+}
+
+.ams-strip.compact .ams-slot.active {
+  background: var(--accent-dim);
+}
+
+.ams-slot-text {
+  min-width: 0;
+}
+
+.ams-slot-type {
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ams-slot-color {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.ams-active-tag {
+  position: absolute;
+  top: -7px;
+  right: 9px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.spool-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
+}
+
+.spool-ring.active {
+  animation: spool-pulse 2.4s ease-in-out infinite;
+  border-radius: 50%;
+}
+
+.spool-ring.empty {
+  opacity: 0.55;
+}
+
+@keyframes spool-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 rgba(0, 174, 66, 0));
+  }
+  50% {
+    filter: drop-shadow(0 0 6px rgba(0, 174, 66, 0.55));
+  }
+}
+
+/* Restbestand mittig in der Nabe — nur groß genug zum Ablesen. */
+.spool-remain {
+  position: absolute;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+.ams-strip.compact .spool-remain {
+  display: none;
+}
+
+.print-thumb {
+  width: 34px;
+  height: 26px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--panel);
+  flex-shrink: 0;
+}
+
+.print-thumb.placeholder {
+  display: grid;
+  place-items: center;
 }
 
 /* ---------- Wunschliste ---------- */
@@ -894,6 +1341,481 @@ label {
 .status-rejected {
   background: rgba(229, 72, 77, 0.12);
   color: var(--danger);
+}
+
+/* ---------- Startseite ---------- */
+
+.home-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.85fr);
+  gap: 20px;
+  padding: 22px;
+  margin-bottom: 22px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: linear-gradient(155deg, #1e2a22 0%, var(--bg-elevated) 46%);
+  overflow: hidden;
+}
+
+/* Weicher Lichtschein oben rechts — gibt der Fläche Tiefe ohne Bild. */
+.home-hero-glow {
+  position: absolute;
+  top: -140px;
+  right: -80px;
+  width: 380px;
+  height: 380px;
+  background: radial-gradient(circle, rgba(0, 174, 66, 0.22), transparent 65%);
+  pointer-events: none;
+}
+
+.home-hero-main,
+.home-hero-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.home-greeting h1 {
+  font-size: 26px;
+  letter-spacing: -0.025em;
+}
+
+.home-section {
+  margin-bottom: 22px;
+}
+
+.home-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* ---------- Wunsch-Einwurf ---------- */
+
+.quickwish {
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: rgba(12, 12, 14, 0.5);
+  backdrop-filter: blur(6px);
+  padding: 16px;
+}
+
+.quickwish-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 13px;
+}
+
+.quickwish-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--accent), #00833a);
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.quickwish-input {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.quickwish-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
+.quickwish-input.filled {
+  border-color: rgba(0, 174, 66, 0.4);
+}
+
+.quickwish-input-icon {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+/* Das Feld soll wie ein Textblock wirken, nicht wie ein Formularkasten. */
+.quickwish-input textarea {
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  resize: none;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.quickwish-input textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.quickwish-hint {
+  font-size: 11.5px;
+  margin-top: 8px;
+}
+
+.quickwish-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  animation: toast-in 0.2s ease;
+}
+
+.quickwish-preview img,
+.quickwish-preview-blank {
+  width: 76px;
+  height: 57px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--bg);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.quickwish-preview-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quickwish-multi {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--accent-dim);
+  border: 1px solid rgba(0, 174, 66, 0.28);
+}
+
+.quickwish-notes {
+  margin-top: 10px;
+}
+
+.quickwish-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.quickwish-done {
+  animation: pop 0.35s ease;
+}
+
+@keyframes pop {
+  40% {
+    transform: scale(1.06);
+  }
+}
+
+/* ---------- Live-Kachel ---------- */
+
+.live-tile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(12, 12, 14, 0.42);
+  transition: border-color 0.14s, transform 0.14s;
+}
+
+.live-tile:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.live-tile.running {
+  border-color: rgba(0, 174, 66, 0.34);
+}
+
+.live-tile-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.live-tile-task {
+  font-weight: 600;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-tile-ams {
+  margin-top: 5px;
+}
+
+.empty-tile {
+  color: var(--text-muted);
+}
+
+/* ---------- Zahlenkacheln ---------- */
+
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(172px, 1fr));
+  gap: 14px;
+}
+
+.fact {
+  --tone: var(--accent);
+  --tone-dim: rgba(0, 174, 66, 0.15);
+  position: relative;
+  padding: 15px 16px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  transition: border-color 0.14s, transform 0.14s;
+}
+
+.fact:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+}
+
+.fact::after {
+  content: '';
+  position: absolute;
+  top: -60px;
+  right: -50px;
+  width: 150px;
+  height: 150px;
+  background: radial-gradient(circle, var(--tone-dim), transparent 68%);
+  pointer-events: none;
+}
+
+.fact-info {
+  --tone: var(--info);
+  --tone-dim: rgba(74, 158, 255, 0.15);
+}
+.fact-warn {
+  --tone: var(--warn);
+  --tone-dim: rgba(240, 160, 44, 0.15);
+}
+.fact-violet {
+  --tone: var(--violet);
+  --tone-dim: rgba(139, 123, 232, 0.18);
+}
+
+.fact-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--tone-dim);
+  color: var(--tone);
+  margin-bottom: 11px;
+  position: relative;
+}
+
+.fact-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.fact-value {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.fact-unit {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 3px;
+}
+
+.fact-hint {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin-top: 3px;
+}
+
+/* ---------- Wunsch-Warteschlange ---------- */
+
+.queue {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px;
+  border-radius: 10px;
+  transition: background 0.12s;
+}
+
+.queue-row:hover {
+  background: var(--panel);
+}
+
+.queue-rank {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--panel);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.queue-row:hover .queue-rank {
+  background: var(--panel-hover);
+}
+
+.queue-rank.top {
+  background: linear-gradient(135deg, var(--accent), #00833a);
+  color: #fff;
+}
+
+.queue-thumb {
+  width: 56px;
+  height: 42px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--panel);
+  flex-shrink: 0;
+}
+
+.queue-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-title:hover {
+  color: var(--accent);
+}
+
+.vote-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.vote-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vote-pill.on {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- Kachelreihe „Neu in der Bibliothek“ ---------- */
+
+.mini-rail {
+  display: flex;
+  gap: 11px;
+  overflow-x: auto;
+  padding-bottom: 5px;
+}
+
+.mini-card {
+  width: 108px;
+  flex-shrink: 0;
+}
+
+.mini-thumb {
+  width: 108px;
+  height: 80px;
+  border-radius: 9px;
+  background: #131315;
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  margin-bottom: 6px;
+  transition: border-color 0.14s;
+}
+
+.mini-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.mini-card:hover .mini-thumb {
+  border-color: var(--border-strong);
+}
+
+.mini-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* ---------- Modal ---------- */
@@ -1164,7 +2086,8 @@ label {
 }
 
 @media (max-width: 1000px) {
-  .detail-grid {
+  .detail-grid,
+  .home-hero {
     grid-template-columns: 1fr;
   }
 }
@@ -1307,6 +2230,50 @@ label {
   .wish-card {
     gap: 11px;
     padding: 11px;
+  }
+
+  .home-hero {
+    padding: 16px;
+    border-radius: 14px;
+  }
+
+  .home-greeting h1 {
+    font-size: 21px;
+  }
+
+  .fact-grid {
+    grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+    gap: 10px;
+  }
+
+  .fact {
+    padding: 13px 14px 14px;
+  }
+
+  .fact-value {
+    font-size: 25px;
+  }
+
+  /* Ring über den Angaben statt daneben — sonst bleibt für den Titel nichts. */
+  .printer-hero {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+    padding: 15px;
+  }
+
+  .printer-hero > .progress-ring {
+    align-self: center;
+  }
+
+  .ams-slot {
+    min-width: 0;
+    flex: 1 1 138px;
+  }
+
+  .queue-thumb {
+    width: 46px;
+    height: 36px;
   }
 
   .wish-thumb {
