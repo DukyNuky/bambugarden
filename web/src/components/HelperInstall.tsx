@@ -31,8 +31,26 @@ export default function HelperInstall() {
 
   const command = `curl -fsSL '${meta.origin}${meta.installUrl}' | sh`;
 
+  // Häufigste Stolperfalle: die Instanz läuft hinter HTTPS, PUBLIC_URL steht
+  // aber noch auf http://. Dann kommt der Helfer weder an sich selbst noch
+  // später an die Dateien.
+  const originProtocol = meta.origin.split(':')[0];
+  const schemeMismatch = originProtocol !== window.location.protocol.replace(':', '');
+
   return (
     <>
+      {schemeMismatch && (
+        <div className="alert alert-error">
+          Diese Seite läuft über <span className="mono">{window.location.protocol}//</span>, als
+          Adresse für den Helfer ist aber <span className="mono">{meta.origin}</span> hinterlegt.
+          Das schlägt fehl — <span className="mono">PUBLIC_URL</span> der Instanz muss auf{' '}
+          <span className="mono">
+            {window.location.protocol}//{window.location.host}
+          </span>{' '}
+          zeigen.
+        </div>
+      )}
+
       <div className="field">
         <label htmlFor="helper-command">Im Terminal des Rechners mit Bambu Studio ausführen</label>
         <div className="row row-wrap" style={{ alignItems: 'stretch' }}>

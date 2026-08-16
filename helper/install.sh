@@ -77,9 +77,27 @@ say ""
 
 mkdir -p "$DATA_DIR" "$CONFIG_DIR" "$DESKTOP_DIR"
 
+# Steht die Instanz hinter HTTPS, PUBLIC_URL aber noch auf http://, wäre hier
+# Schluss. Da der Unterschied nur am Schema hängt, wird die andere Variante
+# einmal mitprobiert — und dann auch die ist, die in der Konfiguration landet.
+case "$ORIGIN" in
+  http://*) ALT="https://${ORIGIN#http://}" ;;
+  *) ALT="" ;;
+esac
+
 say "· Helfer wird geladen …"
-fetch "$ORIGIN/api/helper/helper.py" "$HELPER.neu" ||
-  fail "Helfer konnte nicht von $ORIGIN geladen werden."
+if fetch "$ORIGIN/api/helper/helper.py" "$HELPER.neu" 2>/dev/null; then
+  :
+elif [ -n "$ALT" ] && fetch "$ALT/api/helper/helper.py" "$HELPER.neu" 2>/dev/null; then
+  say "  $ORIGIN antwortet nicht, $ALT schon — der Helfer merkt sich $ALT."
+  say "  Dauerhaft gehört PUBLIC_URL der Instanz auf diese Adresse gesetzt,"
+  say "  sonst zeigen auch die Download-Links ins Leere."
+  ORIGIN="$ALT"
+else
+  fail "Helfer konnte nicht von $ORIGIN geladen werden${ALT:+ (auch nicht von $ALT)}.
+Der Helfer lädt die Dateien später von genau dieser Adresse — sie kommt aus
+PUBLIC_URL der Instanz. Stimmt die Adresse dort?"
+fi
 mv "$HELPER.neu" "$HELPER"
 chmod +x "$HELPER"
 
