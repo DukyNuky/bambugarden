@@ -1,25 +1,35 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { VersionLine } from '../components/VersionBadge';
 import { useAuth } from '../lib/auth';
 
 export default function LoginPage() {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  // Einladungslinks sehen so aus: https://…/?code=XXXX-XXXX-XXXX
+  const [params] = useSearchParams();
+  const invited = (params.get('code') ?? '').trim().toUpperCase();
+
+  const [mode, setMode] = useState<'login' | 'register'>(invited ? 'register' : 'login');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(invited);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      if (mode === 'login') await login(username, password);
-      else await register({ code, username, password, displayName });
+      if (mode === 'login') {
+        await login(username, password);
+      } else {
+        await register({ code, username, password, displayName });
+        // Der eingelöste Code hat in der Adresszeile nichts mehr verloren.
+        window.history.replaceState(null, '', window.location.pathname);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -46,6 +56,10 @@ export default function LoginPage() {
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
+
+        {invited && mode === 'register' && !error && (
+          <div className="alert alert-ok">Einladung erkannt — der Code steht schon im Feld.</div>
+        )}
 
         {mode === 'register' && (
           <div className="field">
