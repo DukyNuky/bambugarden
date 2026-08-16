@@ -1,9 +1,88 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import HelperInstall from '../components/HelperInstall';
+import { IconCheck, IconRefresh } from '../components/Icons';
 import { VersionPanel } from '../components/VersionBadge';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getOpenMode, setOpenMode, type OpenMode } from '../lib/bambu';
 import { initials } from '../lib/format';
+import { helperMeta, probeHelper, useHelper, type HelperMeta } from '../lib/helper';
+
+/**
+ * Zustand des Bambu-Studio-Helfers. Läuft er, gibt es hier nichts zu
+ * installieren — dann steht nur da, was gerade gefunden wurde.
+ */
+function HelperPanel() {
+  const helper = useHelper();
+  const [meta, setMeta] = useState<HelperMeta | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    helperMeta().then(setMeta).catch(() => setMeta(null));
+  }, []);
+
+  async function check() {
+    setChecking(true);
+    await probeHelper();
+    setChecking(false);
+  }
+
+  const outdated =
+    helper.status === 'present' && meta !== null && meta.version !== helper.info?.version;
+
+  return (
+    <div className="panel">
+      <div className="panel-title">
+        <h2>Bambu-Studio-Helfer</h2>
+        <button className="btn btn-ghost btn-sm" onClick={check} disabled={checking}>
+          <IconRefresh size={13} className={checking || helper.status === 'checking' ? 'spin' : undefined} />
+          Prüfen
+        </button>
+      </div>
+
+      {helper.status === 'present' ? (
+        <>
+          <div className="alert alert-ok row" style={{ gap: 8 }}>
+            <IconCheck size={15} />
+            <span>Läuft auf diesem Rechner — Version {helper.info?.version}</span>
+          </div>
+
+          <div className="faint" style={{ fontSize: 12 }}>
+            {helper.info?.studioFound ? (
+              <>
+                Bambu Studio gefunden: <span className="mono">{helper.info.studio}</span>
+              </>
+            ) : (
+              <span style={{ color: 'var(--warn)' }}>
+                Bambu Studio wurde nicht gefunden — der Helfer öffnet Dateien vorerst über die
+                Dateizuordnung. Pfad in <span className="mono">~/.config/bambugarden/helper.json</span>{' '}
+                bei <span className="mono">command</span> eintragen.
+              </span>
+            )}
+          </div>
+
+          {outdated && (
+            <div className="alert alert-info" style={{ marginTop: 12, marginBottom: 0 }}>
+              Diese Instanz liefert Version {meta?.version} aus. Zum Aktualisieren die Installation
+              einfach noch einmal ausführen.
+            </div>
+          )}
+        </>
+      ) : helper.status === 'checking' || helper.status === 'unknown' ? (
+        <div className="faint">Sehe nach, ob ein Helfer läuft …</div>
+      ) : (
+        <>
+          <div className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
+            Auf diesem Rechner läuft kein Helfer. Er lädt Druckfiles selbst herunter und startet
+            Bambu Studio damit — im Download-Ordner bleibt nichts liegen. Auf dem Handy wird er
+            nicht gebraucht; dort führt der Weg weiter über den Download.
+          </div>
+          <HelperInstall />
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -48,7 +127,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, alignItems: 'start' }}>
+      <div className="grid-panels">
         <div className="panel">
           <div className="panel-title">
             <h2>Konto</h2>
@@ -116,13 +195,15 @@ export default function SettingsPage() {
 
         <VersionPanel />
 
+        <HelperPanel />
+
         <div className="panel">
           <div className="panel-title">
-            <h2>Bambu Studio</h2>
+            <h2>Klick auf ein Druckfile</h2>
           </div>
 
           <div className="field">
-            <label htmlFor="open-mode">Was passiert beim Klick auf ein Druckfile?</label>
+            <label htmlFor="open-mode">Was soll passieren?</label>
             <select
               id="open-mode"
               value={openMode}
@@ -132,17 +213,28 @@ export default function SettingsPage() {
                 setOpenMode(next);
               }}
             >
-              <option value="download">Datei herunterladen (empfohlen)</option>
+              <option value="helper">Über den Helfer in Bambu Studio öffnen (empfohlen)</option>
+              <option value="download">Datei herunterladen</option>
               <option value="protocol">bambustudio:// aufrufen</option>
             </select>
           </div>
 
-          {openMode === 'download' ? (
+          {openMode === 'helper' && (
+            <div className="muted" style={{ fontSize: 13 }}>
+              Der Helfer auf deinem Rechner lädt die Datei und startet Bambu Studio. Läuft keiner —
+              etwa auf dem Handy —, wird beim Klick die Installation angeboten und die Datei kann
+              stattdessen heruntergeladen werden.
+            </div>
+          )}
+
+          {openMode === 'download' && (
             <div className="muted" style={{ fontSize: 13 }}>
               Die Datei wird heruntergeladen; ein Doppelklick öffnet sie über die Dateizuordnung in
-              Bambu Studio. Ein Klick mehr, dafür zuverlässig.
+              Bambu Studio. Ein Klick mehr, dafür ohne Voraussetzungen.
             </div>
-          ) : (
+          )}
+
+          {openMode === 'protocol' && (
             <div className="alert alert-error" style={{ marginBottom: 0 }}>
               Bambu Studio lädt über <span className="mono">bambustudio://</span> nur von seinen
               eigenen Servern (MakerWorld) und lehnt selbstgehostete Adressen mit dem Hinweis ab,

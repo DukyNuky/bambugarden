@@ -13,3 +13,5 @@ data/
 .vscode/
 *.tsbuildinfo
 build-info.json
+__pycache__/
+*.pyc

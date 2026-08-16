@@ -164,10 +164,19 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
       const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id) as FileRow | undefined;
       if (!file) return reply.code(404).send({ error: 'Datei nicht gefunden' });
 
+      // Umlaute überstehen einen reinen filename="…"-Parameter nicht: der Header
+      // wird als latin-1 gelesen. Deshalb zusätzlich die kodierte Fassung nach
+      // RFC 5987 — daran halten sich Browser wie auch der BambuGarden-Helfer.
+      const name = safeName(file.orig_name);
+      const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+
       reply
         .header('Content-Type', 'application/octet-stream')
         .header('Content-Length', String(file.size))
-        .header('Content-Disposition', `attachment; filename="${safeName(file.orig_name)}"`);
+        .header(
+          'Content-Disposition',
+          `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        );
       return reply.send(createReadStream(join(config.filesDir, file.filename)));
     },
   );

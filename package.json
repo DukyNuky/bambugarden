@@ -1,7 +1,7 @@
 {
   "name": "bambugarden",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Zentrale Verwaltung für STL/3MF Dateien, MakerWorld-Wunschliste und Bambu Lab Drucker-Tracking",
   "workspaces": [
     "server",

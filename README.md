@@ -28,11 +28,15 @@ im Heimnetz.
 **Dateien zum Drucken holen**
 - Erreichbar aus der Übersicht (Kachel), an jeder Datei in der Liste und über
   das Panel auf der Model-Seite — 3MF, G-Code und STL
-- Standardmäßig wird die Datei heruntergeladen; ein Doppelklick öffnet sie über
-  die Dateizuordnung in Bambu Studio
+- Mit dem **BambuGarden-Helfer** öffnet ein Klick die Datei direkt in Bambu
+  Studio, ohne dass etwas im Download-Ordner landet — siehe *Helfer einrichten*
+- Ohne Helfer wird heruntergeladen; ein Doppelklick öffnet die Datei über die
+  Dateizuordnung in Bambu Studio
 - Der `bambustudio://`-Aufruf lässt sich in den Einstellungen aktivieren,
   funktioniert bei selbstgehosteten Instanzen aber nicht — siehe *Bekannte Grenzen*
 - Zum Teilen gibt es signierte Download-Links, die nach 2 Stunden ablaufen
+- Die Oberfläche ist auf Telefonen bedienbar: die Navigation wird zur
+  Schublade, Dialoge fahren von unten auf
 
 **Wunschliste**
 - Andere Nutzer legen MakerWorld-Links ab; Titel, Bild, Designer und Lizenz
@@ -97,6 +101,50 @@ Zufallspasswort und schreibt es einmalig ins Log.
 
 ---
 
+## Helfer einrichten
+
+Bambu Studio nimmt über `bambustudio://` nur Adressen seiner eigenen Server an.
+Damit ein Klick in BambuGarden trotzdem direkt in Bambu Studio landet, gibt es
+einen kleinen Helfer für den Rechner, auf dem Bambu Studio installiert ist. Er
+holt die Datei selbst und startet Bambu Studio damit — im Download-Ordner
+bleibt nichts liegen.
+
+Den Installationsbefehl zeigt *Einstellungen → Bambu-Studio-Helfer*; er sieht so
+aus und enthält das Token dieser Instanz:
+
+```bash
+curl -fsSL 'http://192.168.1.10:8420/api/helper/install.sh?t=…' | sh
+```
+
+Was dabei passiert:
+
+- `~/.local/share/bambugarden/bambugarden-helper.py` — der Helfer, ein einzelnes
+  Python-Skript ohne Fremdbibliotheken
+- ein Benutzerdienst über systemd (ohne systemd: Autostart-Eintrag), der auf
+  `127.0.0.1:8477` lauscht — von außen ist da nichts erreichbar
+- die Dateizuordnung für `bambugarden://` als Rückfallebene, falls der Dienst
+  einmal nicht läuft
+
+Danach zeigt die Einstellungsseite den Helfer als laufend an, und der
+Installationsknopf verschwindet. Beim Klick auf ein Druckfile sieht BambuGarden
+jedes Mal nach, ob der Helfer da ist; fehlt er — etwa auf dem Handy —, wird der
+Download angeboten.
+
+Heruntergeladene Dateien liegen unter `~/.cache/bambugarden` und werden nach
+einem Tag weggeräumt. Findet der Helfer Bambu Studio nicht selbst, lässt sich
+der Pfad in `~/.config/bambugarden/helper.json` bei `command` eintragen.
+
+Wieder entfernen:
+
+```bash
+curl -fsSL 'http://192.168.1.10:8420/api/helper/install.sh?t=…' | sh -s -- --uninstall
+```
+
+Wichtig ist auch hier `PUBLIC_URL`: der Helfer bekommt diese Adresse eingetragen
+und lädt die Dateien von dort. Steht dort `localhost`, kommt er nicht heran.
+
+---
+
 ## Drucker einrichten
 
 ### LAN-Modus (empfohlen)
@@ -139,8 +187,11 @@ DATA_DIR=./data ADMIN_PASSWORD=geheim123 npm run dev
 ```
 
 ```
+helper/       Bambu-Studio-Helfer für den Desktop: Python-Skript und
+              Installationsskript, werden nur ausgeliefert, nicht gebaut
 server/src/
-  routes/     API-Endpunkte (auth, admin, models, wishlist, printers, stats)
+  routes/     API-Endpunkte (auth, admin, models, wishlist, printers, stats,
+              helper)
   printer/    MQTT-Anbindung: manager.ts (Zustand + Historie), cloud.ts (Login), types.ts
   lib/        Auth, Datei-Ablage, 3MF/STL-Parser, Mesh-Extraktion für die
               3D-Ansicht, signierte Links, Link-Metadaten
@@ -189,8 +240,15 @@ Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
   Studio lädt darüber nur von seinen eigenen Servern (MakerWorld) und bricht bei
   fremden Adressen mit „bitte laden Sie die Datei herunter und importieren Sie
   sie“ ab. Das ist eine Prüfung in Bambu Studio selbst und von einer Webseite
-  aus nicht umgehbar. Deshalb ist der Download die Vorgabe. Das URL-Format
-  bleibt über `BAMBU_STUDIO_URL_TEMPLATE` anpassbar, falls sich das ändert.
+  aus nicht umgehbar. Deshalb der Helfer, der genau diese Lücke schließt. Das
+  URL-Format bleibt über `BAMBU_STUDIO_URL_TEMPLATE` anpassbar, falls sich das
+  ändert.
+- **Der Helfer läuft nur unter Linux.** Er setzt Python 3, XDG-Verzeichnisse und
+  systemd oder einen Autostart-Ordner voraus. Für Windows und macOS gibt es
+  bisher nichts — dort bleibt es beim Download.
+- Ist die Oberfläche über HTTPS erreichbar, blockieren manche Browser die
+  Anfrage an `http://127.0.0.1:8477`. Der Helfer wirkt dann nicht installiert;
+  der angebotene Download führt zum selben Ziel.
 - Enthält eine 3MF keine Geometrie (reine G-Code-Exporte kommen vor), fällt die
   Ansicht auf das eingebettete Vorschaubild des Slicers zurück.
 - Ein Druckauftrag wird der Bibliothek nur zugeordnet, wenn der Dateiname auf
@@ -201,6 +259,12 @@ Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
 Die App ist für den Betrieb im eigenen Netz gedacht. Wenn sie aus dem Internet
 erreichbar sein soll: hinter einen Reverse Proxy mit HTTPS setzen und
 `SECURE_COOKIE=true` sowie `PUBLIC_URL` auf die öffentliche Adresse setzen.
+
+Der Helfer nimmt nur Anfragen mit dem Token dieser Instanz an. Das Token liegt
+im Volume unter `.helper-token` und bleibt über Neustarts gleich — sonst müsste
+der Helfer nach jedem Redeploy neu installiert werden. Wer es in die Hände
+bekommt, kann auf einem Rechner mit laufendem Helfer Dateien in Bambu Studio
+öffnen lassen; abgerufen wird es nur von angemeldeten Benutzern.
 
 Passwörter liegen scrypt-gehasht in der Datenbank, Sessions sind HMAC-signierte
 Cookies. Drucker-Zugangsdaten stehen im Klartext in der SQLite-Datei, weil sie

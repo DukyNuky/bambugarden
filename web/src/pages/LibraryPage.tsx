@@ -4,38 +4,43 @@ import {
   IconDownload,
   IconLibrary,
   IconPlus,
+  IconRefresh,
   IconSearch,
   IconSlice,
   IconStar,
   IconTrash,
 } from '../components/Icons';
+import HelperDialog from '../components/HelperDialog';
 import ShareDialog from '../components/ShareDialog';
 import UploadDialog from '../components/UploadDialog';
 import { api, type ModelSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
 import { relativeTime } from '../lib/format';
+import { useToast } from '../lib/toast';
 
 function ModelCard({
   model,
   canDelete,
+  busy,
   onToggleFavorite,
   onDelete,
   onOpenInStudio,
 }: {
   model: ModelSummary;
   canDelete: boolean;
+  busy: boolean;
   onToggleFavorite: (id: number) => void;
   onDelete: (model: ModelSummary) => void;
   onOpenInStudio: (model: ModelSummary) => void;
 }) {
   const navigate = useNavigate();
-  const studioTitle =
-    getOpenMode() === 'protocol'
-      ? 'In Bambu Studio öffnen'
-      : model.print_ready > 0
-        ? 'Druckfertige Datei herunterladen'
-        : 'Datei zum Slicen herunterladen';
+  const downloadMode = getOpenMode() === 'download';
+  const studioTitle = !downloadMode
+    ? 'In Bambu Studio öffnen'
+    : model.print_ready > 0
+      ? 'Druckfertige Datei herunterladen'
+      : 'Datei zum Slicen herunterladen';
 
   return (
     <article className="model-card" onClick={() => navigate(`/model/${model.id}`)}>
@@ -49,7 +54,8 @@ function ModelCard({
         <div className="card-actions">
           {model.open_file_id && (
             <button
-              className="card-btn"
+              className={`card-btn${busy ? ' on' : ''}`}
+              disabled={busy}
               onClick={(event) => {
                 event.stopPropagation();
                 onOpenInStudio(model);
@@ -57,7 +63,13 @@ function ModelCard({
               aria-label={studioTitle}
               title={studioTitle}
             >
-              {getOpenMode() === 'protocol' ? <IconSlice size={14} /> : <IconDownload size={14} />}
+              {busy ? (
+                <IconRefresh size={14} className="spin" />
+              ) : downloadMode ? (
+                <IconDownload size={14} />
+              ) : (
+                <IconSlice size={14} />
+              )}
             </button>
           )}
 
@@ -130,9 +142,14 @@ export default function LibraryPage() {
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [share, setShare] = useState<ShareLink | null>(null);
+  const [helperPrompt, setHelperPrompt] = useState<
+    { link: ShareLink; name: string; error?: string; fileId: number } | null
+  >(null);
+  const [busyFile, setBusyFile] = useState<number | null>(null);
   const [error, setError] = useState('');
   const navigate = useNavigate();
   const { user } = useAuth();
+  const toast = useToast();
 
   const load = useCallback(async () => {
     const params = new URLSearchParams();
@@ -175,14 +192,30 @@ export default function LibraryPage() {
     }
   }
 
-  async function openInStudio(model: ModelSummary) {
-    if (!model.open_file_id) return;
+  async function openFile(fileId: number, title: string) {
+    // Der Helfer lädt die Datei erst herunter — bei großen 3MFs dauert das,
+    // deshalb bekommt die Kachel solange einen Spinner.
+    setBusyFile(fileId);
     try {
-      // Liefert nur im Protokoll-Modus einen Link; sonst läuft der Download schon.
-      setShare(await openPrintFile(model.open_file_id));
+      // Den Dateinamen kennt die Übersicht nicht — der Helfer nimmt dann den
+      // aus dem Content-Disposition des Downloads.
+      const outcome = await openPrintFile(fileId);
+
+      if (outcome.kind === 'helper') toast(`„${title}“ wird in Bambu Studio geöffnet`);
+      else if (outcome.kind === 'protocol') setShare(outcome.link);
+      else if (outcome.kind === 'helper-missing') {
+        setHelperPrompt({ link: outcome.link, name: title, error: outcome.error, fileId });
+      }
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusyFile(null);
     }
+  }
+
+  function openInStudio(model: ModelSummary) {
+    if (!model.open_file_id) return;
+    void openFile(model.open_file_id, model.title);
   }
 
   return (
@@ -267,6 +300,7 @@ export default function LibraryPage() {
               key={model.id}
               model={model}
               canDelete={user?.role === 'admin' || model.created_by === user?.id}
+              busy={busyFile !== null && busyFile === model.open_file_id}
               onToggleFavorite={toggleFavorite}
               onDelete={remove}
               onOpenInStudio={openInStudio}
@@ -276,6 +310,20 @@ export default function LibraryPage() {
       )}
 
       {share && <ShareDialog link={share} onClose={() => setShare(null)} />}
+
+      {helperPrompt && (
+        <HelperDialog
+          link={helperPrompt.link}
+          name={helperPrompt.name}
+          error={helperPrompt.error}
+          onClose={() => setHelperPrompt(null)}
+          onReady={() => {
+            const { fileId, name } = helperPrompt;
+            setHelperPrompt(null);
+            void openFile(fileId, name);
+          }}
+        />
+      )}
 
       {uploading && (
         <UploadDialog

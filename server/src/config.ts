@@ -28,6 +28,22 @@ function resolveSecret(): string {
   return generated;
 }
 
+/**
+ * Gemeinsames Geheimnis zwischen Instanz und dem Bambu-Studio-Helfer auf dem
+ * Desktop. Der Helfer nimmt nur Öffnen-Wünsche an, die dieses Token
+ * mitbringen — es liegt deshalb wie das Session-Secret im Volume und bleibt
+ * über Neustarts gleich, sonst müsste der Helfer nach jedem Redeploy neu
+ * installiert werden.
+ */
+function resolveHelperToken(): string {
+  const tokenFile = join(DATA_DIR, '.helper-token');
+  if (existsSync(tokenFile)) return readFileSync(tokenFile, 'utf8').trim();
+
+  const generated = randomBytes(24).toString('base64url');
+  writeFileSync(tokenFile, generated, { mode: 0o600 });
+  return generated;
+}
+
 function bool(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) return fallback;
   return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
@@ -44,6 +60,7 @@ export const config = {
   dbPath: join(DATA_DIR, 'bambugarden.sqlite'),
 
   sessionSecret: resolveSecret(),
+  helperToken: resolveHelperToken(),
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
   secureCookie: bool(process.env.SECURE_COOKIE, false),
 

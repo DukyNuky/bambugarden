@@ -1,10 +1,13 @@
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { initials, stateLabel } from '../lib/format';
 import { LiveProvider, useLive } from '../lib/live';
+import { ToastProvider } from '../lib/toast';
 import {
   IconLibrary,
   IconLogout,
+  IconMenu,
   IconPrinter,
   IconSettings,
   IconStats,
@@ -108,31 +111,51 @@ function ActivePrintTicker() {
   const { printer, status } = active;
 
   return (
-    <NavLink to="/drucker" className="row" style={{ gap: 10, fontSize: 12.5 }}>
+    <NavLink to="/drucker" className="row print-ticker" style={{ gap: 10, fontSize: 12.5 }}>
       <span className={`status-dot ${status.state === 'PAUSE' ? 'pause' : 'running'}`} />
-      <strong style={{ fontWeight: 600 }}>{printer.name}</strong>
+      <strong className="ticker-printer" style={{ fontWeight: 600 }}>
+        {printer.name}
+      </strong>
       <span className="muted">
         {stateLabel(status.state)} · {status.progress}%
       </span>
-      <span className="faint" style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {status.taskName}
-      </span>
+      <span className="faint ticker-file">{status.taskName}</span>
     </NavLink>
   );
 }
 
 export default function Layout({ children }: { children: React.ReactNode }) {
+  // Auf schmalen Geräten liegt die Seitenleiste als Schublade über dem Inhalt.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const location = useLocation();
+
+  // Nach jedem Seitenwechsel wieder zu — sonst verdeckt sie das Ziel.
+  useEffect(() => setMenuOpen(false), [location.pathname]);
+
   return (
     <LiveProvider>
-      <div className="shell">
-        <Sidebar />
-        <div className="main">
-          <header className="topbar">
-            <ActivePrintTicker />
-          </header>
-          <main className="content">{children}</main>
+      <ToastProvider>
+        <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
+          <Sidebar />
+          <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+
+          <div className="main">
+            <header className="topbar">
+              <button
+                className="btn btn-ghost btn-icon nav-toggle"
+                onClick={() => setMenuOpen(true)}
+                aria-label="Menü öffnen"
+                aria-expanded={menuOpen}
+              >
+                <IconMenu size={18} />
+              </button>
+              <div className="topbar-brand">BambuGarden</div>
+              <ActivePrintTicker />
+            </header>
+            <main className="content">{children}</main>
+          </div>
         </div>
-      </div>
+      </ToastProvider>
     </LiveProvider>
   );
 }

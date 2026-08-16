@@ -130,7 +130,7 @@ export default function StatsPage() {
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
+      <div className="grid-panels">
         <div className="panel">
           <div className="panel-title">
             <h2>Meistgedruckte Models</h2>

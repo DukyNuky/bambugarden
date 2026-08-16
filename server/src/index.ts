@@ -11,6 +11,7 @@ import { hashPassword } from './lib/auth.js';
 import { printerManager } from './printer/manager.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
+import { helperRoutes } from './routes/helper.js';
 import { modelRoutes } from './routes/models.js';
 import { printerRoutes } from './routes/printers.js';
 import { statsRoutes } from './routes/stats.js';
@@ -88,6 +89,7 @@ async function main(): Promise<void> {
   await app.register(wishlistRoutes);
   await app.register(printerRoutes);
   await app.register(statsRoutes);
+  await app.register(helperRoutes);
 
   // Bewusst ohne Anmeldung erreichbar: so lässt sich von außen (Portainer,
   // Uptime-Monitor, curl) prüfen, welcher Stand gerade läuft.

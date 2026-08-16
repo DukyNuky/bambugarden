@@ -12,11 +12,13 @@ import {
   IconStar,
   IconTrash,
 } from '../components/Icons';
+import HelperDialog from '../components/HelperDialog';
 import Modal from '../components/Modal';
 import ShareDialog from '../components/ShareDialog';
 import { api, type ModelSummary, type PrintRecord, type StoredFile } from '../lib/api';
 import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
 import { formatBytes, formatDate, formatDuration, formatDateTime } from '../lib/format';
+import { useToast } from '../lib/toast';
 
 // three.js macht den Großteil des Bundles aus und wird nur hier gebraucht.
 const ModelViewer = lazy(() => import('../components/ModelViewer'));
@@ -63,9 +65,13 @@ export default function ModelPage() {
   // eingebettete Vorschaubild gezeigt statt einer leeren Szene.
   const [noGeometry, setNoGeometry] = useState<Set<number>>(new Set());
   const [share, setShare] = useState<ShareLink | null>(null);
+  const [helperPrompt, setHelperPrompt] = useState<
+    { link: ShareLink; file: StoredFile; error?: string } | null
+  >(null);
   const [editing, setEditing] = useState(false);
   const [busyFile, setBusyFile] = useState<number | null>(null);
   const addFilesRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     try {
@@ -91,8 +97,13 @@ export default function ModelPage() {
   async function handleOpen(file: StoredFile) {
     setBusyFile(file.id);
     try {
-      // Im Download-Modus läuft der Download bereits, dann gibt es keinen Dialog.
-      setShare(await openPrintFile(file.id));
+      const outcome = await openPrintFile(file.id, file.orig_name);
+
+      if (outcome.kind === 'helper') toast(`„${file.orig_name}“ wird in Bambu Studio geöffnet`);
+      else if (outcome.kind === 'protocol') setShare(outcome.link);
+      else if (outcome.kind === 'helper-missing') {
+        setHelperPrompt({ link: outcome.link, file, error: outcome.error });
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -132,7 +143,8 @@ export default function ModelPage() {
     .filter((f) => OPENABLE.has(f.kind))
     .sort((a, b) => (a.kind === 'stl' ? 1 : 0) - (b.kind === 'stl' ? 1 : 0));
   const viewableFiles = files.filter((f) => VIEWABLE.has(f.kind));
-  const protocolMode = getOpenMode() === 'protocol';
+  const openMode = getOpenMode();
+  const downloadMode = openMode === 'download';
   const showViewer = Boolean(preview && VIEWABLE.has(preview.kind) && !noGeometry.has(preview.id));
   // Zur gewählten Datei gehörendes Bild bevorzugen, sonst das des Models.
   const previewImage = preview?.thumb ?? model.thumb;
@@ -251,7 +263,7 @@ export default function ModelPage() {
           {openable.length > 0 && (
             <div className="panel">
               <div className="panel-title">
-                <h2>{protocolMode ? 'In Bambu Studio öffnen' : 'Zum Drucken holen'}</h2>
+                <h2>{downloadMode ? 'Zum Drucken holen' : 'In Bambu Studio öffnen'}</h2>
                 {printReady.length > 0 && (
                   <span className="faint" style={{ fontSize: 12 }}>
                     {printReady.length} druckfertig
@@ -288,16 +300,23 @@ export default function ModelPage() {
               </div>
 
               <div className="faint" style={{ fontSize: 11.5, marginTop: 10 }}>
-                {protocolMode ? (
+                {openMode === 'helper' && (
+                  <>
+                    Der BambuGarden-Helfer auf deinem Rechner holt die Datei und startet Bambu
+                    Studio. Fehlt er, wird er beim Klick angeboten.
+                  </>
+                )}
+                {openMode === 'download' && (
+                  <>
+                    Lädt die Datei herunter; ein Doppelklick öffnet sie in Bambu Studio. Ohne
+                    Download-Ordner geht es über den Helfer — siehe Einstellungen.
+                  </>
+                )}
+                {openMode === 'protocol' && (
                   <>
                     Ruft <span className="mono">bambustudio://</span> auf. Bambu Studio lehnt
-                    Adressen außerhalb seiner eigenen Server allerdings ab — dann auf Download
+                    Adressen außerhalb seiner eigenen Server allerdings ab — dann auf den Helfer
                     umstellen.
-                  </>
-                ) : (
-                  <>
-                    Lädt die Datei herunter; ein Doppelklick öffnet sie in Bambu Studio. Der direkte
-                    Protokoll-Aufruf lässt sich in den Einstellungen aktivieren.
                   </>
                 )}
               </div>
@@ -344,9 +363,9 @@ export default function ModelPage() {
                     className="btn btn-ghost btn-icon"
                     onClick={() => handleOpen(file)}
                     disabled={busyFile === file.id}
-                    aria-label={protocolMode ? 'In Bambu Studio öffnen' : 'Zum Drucken herunterladen'}
+                    aria-label={downloadMode ? 'Zum Drucken herunterladen' : 'In Bambu Studio öffnen'}
                     title={
-                      protocolMode
+                      !downloadMode
                         ? 'In Bambu Studio öffnen'
                         : file.kind === 'stl'
                           ? 'Zum Slicen herunterladen'
@@ -417,6 +436,21 @@ export default function ModelPage() {
       </div>
 
       {share && <ShareDialog link={share} onClose={() => setShare(null)} />}
+
+      {helperPrompt && (
+        <HelperDialog
+          link={helperPrompt.link}
+          name={helperPrompt.file.orig_name}
+          error={helperPrompt.error}
+          onClose={() => setHelperPrompt(null)}
+          onReady={() => {
+            const { file } = helperPrompt;
+            setHelperPrompt(null);
+            void handleOpen(file);
+          }}
+        />
+      )}
+
       {editing && (
         <EditDialog
           model={model}
