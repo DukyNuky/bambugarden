@@ -9,10 +9,20 @@ services:
         # Optional. Bleibt der Wert leer, liest der Build den Commit aus dem
         # .git-Verzeichnis des Repositorys.
         GIT_SHA: ${GIT_SHA:-}
-    image: ${IMAGE_NAME:-bambugarden:latest}
+    # Der Tag trägt die Version aus der package.json. Dadurch sieht Portainer
+    # nach einem Update ein anderes Image und legt den Container neu an, statt
+    # bei einem unveränderten "latest" alles beim Alten zu lassen.
+    # Zum Anheben: npm run set-version <x.y.z> — das fasst alle Stellen an.
+    image: ${IMAGE_NAME:-bambugarden:0.5.0}
     container_name: ${CONTAINER_NAME:-bambugarden}
     hostname: ${CONTAINER_NAME:-bambugarden}
     restart: unless-stopped
+
+    # Sichtbar in Portainer unter den Container-Details.
+    labels:
+      org.opencontainers.image.title: BambuGarden
+      org.opencontainers.image.version: "0.5.0"
+      org.opencontainers.image.source: https://github.com/DukyNuky/bambugarden
 
     ports:
       # Nur der linke (externe) Port wird über die .env gesteuert.

@@ -222,6 +222,18 @@ web/src/
 
 Build prüfen: `npm run build`
 
+### Version anheben
+
+```bash
+npm run set-version 0.6.0
+```
+
+Setzt die Nummer in den drei `package.json`, im Image-Tag der
+`docker-compose.yml` und in deren Labels. Der Tag trägt die Version bewusst
+statt `latest`: so sieht Portainer nach einem Update ein anderes Image und legt
+den Container neu an. Von Hand editieren lohnt nicht — läuft die Nummer
+auseinander, zeigt Portainer eine andere Version an als die Anwendung selbst.
+
 ---
 
 ## Läuft der aktuelle Stand?
