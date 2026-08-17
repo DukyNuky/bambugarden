@@ -52,6 +52,17 @@ im Heimnetz.
   kommen automatisch über die offene MakerWorld-API
 - Abstimmung per Daumen hoch, Status `offen / eingeplant / gedruckt / abgelehnt`
   (Status setzen dürfen nur Admins)
+- **„In die Bibliothek“** holt den Wunsch als Model herüber: Titel, Beschreibung,
+  Designer, Lizenz, Tags und Titelbild werden übernommen, der Wunsch bleibt mit
+  dem Model verknüpft. Liegt für einen Drucker eine Bambu-Cloud-Anmeldung vor,
+  kommt bei MakerWorld auch die druckfertige 3MF mit — siehe *Bekannte Grenzen*
+
+**Modelle finden**
+- In der Kopfleiste liegt eine Sammlung der gängigen Quellen: MakerWorld,
+  Printables, Thingiverse, Cults3D, MyMiniFactory, Fab365 sowie die Suchdienste
+  Yeggi, STLFinder und Thangs. Alles öffnet in einem neuen Tab
+- Auf schmalen Bildschirmen bleibt davon der Knopf mit dem Kompass, der die
+  ganze Liste als Blatt aufklappt
 
 **Drucker**
 - Anbindung wahlweise über **LAN-Modus** (MQTT direkt zum Drucker) oder
@@ -266,6 +277,15 @@ Der Commit wird beim Bauen aus dem `.git`-Verzeichnis gelesen und landet in
 - **Printables und Thingiverse** beantworten Abrufe vom Server aus mit `403`
   (Bot-Schutz). Für solche Links wird ein Titel aus der URL abgeleitet, den man
   im Dialog überschreiben kann. MakerWorld-Links werden vollständig aufgelöst.
+- **Dateien lassen sich nur bei MakerWorld holen.** Der Import eines Wunsches
+  legt für jede Quelle einen Steckbrief mit Quell-Link an, aber die Dateien gibt
+  nur MakerWorld heraus — und auch das nur an ein angemeldetes Bambu-Konto.
+  Genommen wird das Token, das für einen Drucker im Cloud-Modus hinterlegt ist;
+  ohne Cloud-Anmeldung bleibt es beim Steckbrief zum Selbst-Hochladen. Läuft das
+  Token ab, meldet der Import das und die Anmeldung will erneuert werden. Modelle,
+  die auf MakerWorld erst mit Punkten freigeschaltet werden, kommen ohne Dateien.
+  Bevorzugt wird die druckfertige 3MF des Standard-Profils; gibt es die nicht,
+  werden die rohen Modelldateien geholt.
 - **`bambustudio://` funktioniert nicht mit selbstgehosteten Instanzen.** Bambu
   Studio lädt darüber nur von seinen eigenen Servern (MakerWorld) und bricht bei
   fremden Adressen mit „bitte laden Sie die Datei herunter und importieren Sie

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { IconExternal, IconLink, IconPlus, IconTrash, IconWish } from '../components/Icons';
+import { IconExternal, IconImport, IconLink, IconPlus, IconTrash, IconWish } from '../components/Icons';
 import Modal from '../components/Modal';
-import { api, type WishItem } from '../lib/api';
+import { api, ApiError, type WishItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { relativeTime } from '../lib/format';
+import { useToast } from '../lib/toast';
 
 const STATUS_LABELS: Record<WishItem['status'], string> = {
   open: 'Offen',
@@ -165,10 +166,12 @@ function AddDialog({ onClose, onAdded }: { onClose: () => void; onAdded: () => v
 
 export default function WishlistPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const [items, setItems] = useState<WishItem[]>([]);
   const [filter, setFilter] = useState('');
   const [adding, setAdding] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [importing, setImporting] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     const data = await api.get<{ items: WishItem[] }>(
@@ -187,6 +190,36 @@ export default function WishlistPage() {
     setItems((prev) =>
       prev.map((it) => (it.id === item.id ? { ...it, voted: result.voted ? 1 : 0, votes: result.votes } : it)),
     );
+  }
+
+  /**
+   * Holt den Wunsch als Model in die Bibliothek. Bei MakerWorld kommen die
+   * Dateien mit, sonst bleibt es beim Steckbrief mit Quell-Link — der Server
+   * sagt in `warning`, woran es lag.
+   */
+  async function importToLibrary(item: WishItem) {
+    setImporting(item.id);
+    toast(`Hole „${item.title}“ …`, 'info');
+
+    try {
+      const result = await api.post<{ modelId: number; files: number; warning?: string }>(
+        `/api/wishlist/${item.id}/import`,
+      );
+
+      if (result.files > 0) {
+        toast(
+          `„${item.title}“ liegt jetzt mit ${result.files} ${result.files === 1 ? 'Datei' : 'Dateien'} in der Bibliothek`,
+        );
+      } else {
+        toast(result.warning ?? `„${item.title}“ wurde ohne Dateien angelegt`, 'info');
+      }
+      load();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) load();
+      toast((err as Error).message, 'error');
+    } finally {
+      setImporting(null);
+    }
   }
 
   async function setStatus(item: WishItem, status: WishItem['status']) {
@@ -288,6 +321,17 @@ export default function WishlistPage() {
                   </div>
 
                   <div className="row row-wrap" style={{ marginTop: 'auto', gap: 6 }}>
+                    {!item.model_id && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => importToLibrary(item)}
+                        disabled={importing !== null}
+                        title="Model anlegen und die Dateien holen, soweit die Quelle sie herausgibt"
+                      >
+                        <IconImport size={13} />
+                        {importing === item.id ? 'Holt …' : 'In die Bibliothek'}
+                      </button>
+                    )}
                     {user?.role === 'admin' &&
                       (['open', 'planned', 'printed', 'rejected'] as const)
                         .filter((status) => status !== item.status)

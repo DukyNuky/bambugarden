@@ -2,9 +2,47 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireUser } from '../lib/auth.js';
+import { createModel, ingest } from '../lib/library.js';
 import { resolveLink, type LinkMeta } from '../lib/linkmeta.js';
+import {
+  fetchCover,
+  fetchDesign,
+  fetchDesignFiles,
+  makerworldDesignId,
+  type FetchedFile,
+} from '../lib/makerworld.js';
+import { storeThumbnail } from '../lib/storage.js';
+import type { CloudRegion } from '../printer/cloud.js';
 
 const STATUSES = new Set(['open', 'planned', 'printed', 'rejected']);
+
+type WishRow = {
+  id: number;
+  url: string;
+  title: string;
+  image_url: string | null;
+  designer: string | null;
+  notes: string;
+  model_id: number | null;
+};
+
+/**
+ * Für den Download bei MakerWorld wird ein angemeldetes Bambu-Konto gebraucht.
+ * Genommen wird das Token, das ohnehin an einem Drucker hängt — ein zweites
+ * Login wäre dasselbe Konto.
+ */
+function cloudCredentials(): { token: string; region: CloudRegion } | null {
+  const row = db
+    .prepare(
+      `SELECT cloud_token, cloud_region FROM printers
+        WHERE cloud_token IS NOT NULL AND cloud_token != ''
+        ORDER BY enabled DESC, id LIMIT 1`,
+    )
+    .get() as { cloud_token: string; cloud_region: string } | undefined;
+
+  if (!row) return null;
+  return { token: row.cloud_token, region: row.cloud_region === 'cn' ? 'cn' : 'eu' };
+}
 
 export async function wishlistRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireUser);
@@ -116,6 +154,91 @@ export async function wishlistRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     },
   );
+
+  /**
+   * Einen Wunsch in die Bibliothek holen: Model anlegen, Titelbild als
+   * Vorschau setzen und — bei MakerWorld und hinterlegtem Cloud-Konto — die
+   * druckbaren Dateien gleich mit herunterladen. Ohne Dateien bleibt der
+   * Eintrag als Steckbrief mit Quell-Link stehen; hochladen kann man dann
+   * wie gewohnt von Hand.
+   */
+  app.post<{ Params: { id: string } }>('/api/wishlist/:id/import', async (request, reply) => {
+    const id = Number(request.params.id);
+    const wish = db.prepare('SELECT * FROM wishlist WHERE id = ?').get(id) as WishRow | undefined;
+    if (!wish) return reply.code(404).send({ error: 'Eintrag nicht gefunden' });
+
+    if (wish.model_id && db.prepare('SELECT 1 FROM models WHERE id = ?').get(wish.model_id)) {
+      return reply.code(409).send({
+        error: 'Dieser Wunsch liegt schon in der Bibliothek',
+        modelId: wish.model_id,
+      });
+    }
+
+    const userId = request.user!.id;
+    const designId = makerworldDesignId(wish.url);
+    const credentials = cloudCredentials();
+
+    const design = designId
+      ? await fetchDesign(designId, { token: credentials?.token, region: credentials?.region })
+      : null;
+
+    // Ohne MakerWorld-Steckbrief reicht, was am Wunsch hängt — angereichert
+    // um das, was die Seite per OpenGraph hergibt.
+    const fallback: Partial<LinkMeta> =
+      !design && config.fetchWishlistMetadata ? await resolveLink(wish.url).catch(() => ({}) as LinkMeta) : {};
+
+    const title = design?.title || wish.title || fallback.title || wish.url;
+    const modelId = createModel(userId, title.slice(0, 200), {
+      description: design?.description ?? '',
+      sourceUrl: wish.url,
+      designer: design?.designer || wish.designer || fallback.designer || '',
+      license: design?.license || fallback.license || '',
+      tags: (design?.tags ?? []).join(','),
+    });
+
+    let files: FetchedFile[] = [];
+    let warning: string | undefined;
+
+    if (design && credentials) {
+      const result = await fetchDesignFiles(design, credentials.token, credentials.region);
+      files = result.files;
+      warning = result.warning;
+    } else if (design) {
+      warning =
+        'Ohne hinterlegtes Bambu-Cloud-Konto gibt MakerWorld keine Dateien heraus — der Eintrag wurde ohne Dateien angelegt.';
+    } else {
+      warning = 'Von dieser Seite lassen sich keine Dateien holen — der Eintrag wurde ohne Dateien angelegt.';
+    }
+
+    for (const file of files) {
+      try {
+        await ingest(modelId, userId, file.buffer, file.name);
+      } catch (error) {
+        request.log.warn({ err: error, file: file.name }, 'Import-Datei konnte nicht eingelagert werden');
+      }
+    }
+
+    // Das Titelbild der Quelle ist meist aussagekräftiger als die Plattenansicht
+    // aus der 3MF — es gewinnt deshalb als Bild des Models.
+    const coverUrl = design?.coverUrl ?? wish.image_url ?? fallback.image;
+    if (coverUrl) {
+      const cover = await fetchCover(coverUrl).catch(() => null);
+      if (cover) {
+        const name = await storeThumbnail(cover.buffer, cover.ext);
+        db.prepare('UPDATE models SET thumb = ? WHERE id = ?').run(name, modelId);
+      }
+    }
+
+    db.prepare("UPDATE wishlist SET model_id = ?, updated_at = datetime('now') WHERE id = ?").run(
+      modelId,
+      id,
+    );
+
+    const stored = db.prepare('SELECT COUNT(*) AS n FROM files WHERE model_id = ?').get(modelId) as {
+      n: number;
+    };
+    return { modelId, title, files: stored.n, warning: stored.n > 0 ? undefined : warning };
+  });
 
   app.post<{ Params: { id: string } }>('/api/wishlist/:id/vote', async (request) => {
     const id = Number(request.params.id);

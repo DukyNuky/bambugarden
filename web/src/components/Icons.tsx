@@ -297,3 +297,25 @@ export const IconCopy = (p: IconProps) =>
     </>,
     p,
   );
+
+/** Kompass — steht für „woanders nach Modellen stöbern“. */
+export const IconCompass = (p: IconProps) =>
+  svg(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1z" />
+    </>,
+    p,
+  );
+
+export const IconChevronDown = (p: IconProps) => svg(<path d="m6 9 6 6 6-6" />, p);
+
+/** Pfeil in eine Kiste: etwas von außen in die Bibliothek holen. */
+export const IconImport = (p: IconProps) =>
+  svg(
+    <>
+      <path d="M12 3v9m0 0 3.5-3.5M12 12 8.5 8.5" />
+      <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </>,
+    p,
+  );

@@ -15,6 +15,7 @@ import {
   IconUsers,
   IconWish,
 } from './Icons';
+import SourceLinks from './SourceLinks';
 import { VersionLine } from './VersionBadge';
 
 function PrinterBadge() {
@@ -159,6 +160,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 BambuGarden
               </NavLink>
               <ActivePrintTicker />
+              <SourceLinks />
             </header>
             <main className="content">{children}</main>
           </div>
