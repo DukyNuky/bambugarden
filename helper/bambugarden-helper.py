@@ -44,7 +44,7 @@ from pathlib import Path
 from xml.parsers import expat
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "bambugarden"
@@ -256,7 +256,22 @@ def studio_download_dirs():
                 folders.add(folder)
         except (OSError, ValueError, TypeError, KeyError):
             continue
-    return folders
+    if folders:
+        return folders
+
+    # Studio kann bereits in den System-Downloadordner schreiben, bevor es
+    # seinen eigenen download_path in BambuStudio.conf gespeichert hat.
+    default = home / "Downloads"
+    try:
+        result = subprocess.run(
+            ["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3, check=True
+        )
+        xdg_folder = Path(result.stdout.strip())
+        if xdg_folder.is_absolute() and xdg_folder != home and xdg_folder.is_dir():
+            default = xdg_folder
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {default} if default.is_dir() else set()
 
 
 def makerworld_metadata(handle):
@@ -318,8 +333,10 @@ def upload_profile(config, handle, size, name, metadata):
         }
         conn.request("POST", origin.path.rstrip("/") + "/api/helper/archive", handle, headers)
         response = conn.getresponse()
-        if response.status != 200 or not json.loads(response.read(4096)).get("id"):
+        model_id = json.loads(response.read(4096)).get("id") if response.status == 200 else None
+        if not model_id:
             raise ValueError(f"Archiv antwortet mit HTTP {response.status}")
+        return model_id
     finally:
         conn.close()
 
@@ -340,8 +357,8 @@ def scan_downloads(config, state, since):
                 with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
                     metadata = makerworld_metadata(handle)
                     if metadata is not None:
-                        upload_profile(config, handle, info.st_size, path.name, metadata)
-                        log(f"In Bibliothek gesichert: {path.name}")
+                        model_id = upload_profile(config, handle, info.st_size, path.name, metadata)
+                        log(f"In Bibliothek gesichert: {path.name} (Modell {model_id})")
                 state.execute("INSERT OR REPLACE INTO seen VALUES (?, ?)", (str(path), signature))
                 state.commit()
             except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile,

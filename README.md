@@ -140,7 +140,8 @@ bleibt nichts liegen.
 
 Ab Helfer 1.1 öffnet „In Bambu Studio öffnen“ auf MakerWorld das gewählte
 Druckprofil wie gewohnt. Der Helfer übernimmt die fertige 3MF aus dem in Bambu
-Studio eingestellten Download-Ordner in die Bibliothek. Dort ist sie mit
+Studio eingestellten Download-Ordner in die Bibliothek. Fehlt die Studio-Konfiguration, verwendet
+der Helfer den Download-Ordner des Desktops. In der Bibliothek ist die Datei mit
 „MakerWorld“ markiert und lässt sich später erneut öffnen. Er erkennt die
 Herkunft an der Modell- oder Profilkennung in der 3MF. Bytegleiche Dateien
 werden einmal gespeichert, verschiedene Druckprofile bleiben separat erhalten.
