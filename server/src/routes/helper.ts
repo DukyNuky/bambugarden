@@ -17,6 +17,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.js';
+import { archiveProfile } from '../lib/library.js';
+import { safeName } from '../lib/storage.js';
 import { currentUser, requireUser } from '../lib/auth.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -97,6 +99,35 @@ export async function helperRoutes(app: FastifyInstance): Promise<void> {
       .header('Content-Type', 'text/x-python; charset=utf-8')
       .header('Cache-Control', 'no-store')
       .send(source);
+  });
+
+  app.register(async (archive) => {
+    const limit = config.maxUploadMb * 1024 * 1024;
+    archive.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: limit },
+      (_request, body, done) => done(null, body));
+    archive.post<{ Body: Buffer }>('/api/helper/archive', {
+      bodyLimit: limit,
+      onRequest: async (request, reply) => {
+        const auth = request.headers.authorization;
+        if (!auth?.startsWith('Bearer ') || !tokenMatches(auth.slice(7))) {
+          return reply.code(403).send({ error: 'Helfer-Token ungültig' });
+        }
+      },
+    }, async (request, reply) => {
+      const field = (key: string) => {
+        try {
+          return decodeURIComponent(String(request.headers[key] ?? '')).trim();
+        } catch {
+          return '';
+        }
+      };
+      const name = safeName(field('x-filename'));
+      if (!name.toLowerCase().endsWith('.3mf') || !Buffer.isBuffer(request.body)
+          || request.body.length < 4 || request.body.readUInt32LE(0) !== 0x04034b50) {
+        return reply.code(400).send({ error: '3MF-Datei erwartet' });
+      }
+      return archiveProfile(request.body, name, field('x-title').slice(0, 250), field('x-designer').slice(0, 200));
+    });
   });
 
   app.register(async (secured) => {

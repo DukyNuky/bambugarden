@@ -87,6 +87,10 @@ export default function HelperInstall() {
         </span>
       </div>
 
+      <p>
+        Ab Helfer 1.1 landen neue MakerWorld-Druckprofile aus dem Download-Ordner von Bambu Studio
+        automatisch in der Bibliothek. Zum Aktualisieren den Installationsbefehl erneut ausführen.
+      </p>
       <div className="faint" style={{ fontSize: 11.5, marginTop: 12 }}>
         Braucht Python 3 und richtet einen Dienst für den angemeldeten Benutzer ein. Der Helfer
         holt Dateien von <span className="mono">{meta.origin}</span> — ist das nicht die Adresse,

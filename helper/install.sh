@@ -44,7 +44,7 @@ if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "-u" ]; then
   pkill -f "^[^ ]*python[0-9.]* $HELPER --serve$" >/dev/null 2>&1 || true
   pkill -f "^$HELPER --serve$" >/dev/null 2>&1 || true
 
-  rm -f "$UNIT" "$DESKTOP" "$AUTOSTART" "$HELPER" "$CONFIG_DIR/helper.json"
+  rm -f "$UNIT" "$DESKTOP" "$AUTOSTART" "$HELPER" "$CONFIG_DIR/helper.json" "$CONFIG_DIR/archive.sqlite"
   rmdir "$DATA_DIR" "$CONFIG_DIR" >/dev/null 2>&1 || true
   rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/bambugarden"
 
@@ -153,7 +153,8 @@ WantedBy=default.target
 UNIT_FILE
 
   systemctl --user daemon-reload
-  systemctl --user enable --now bambugarden-helper.service
+  systemctl --user enable bambugarden-helper.service
+  systemctl --user restart bambugarden-helper.service
   say "· Dienst über systemd eingerichtet und gestartet."
   START_HINT="systemctl --user restart bambugarden-helper.service"
 else

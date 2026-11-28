@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS files (
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_files_hash ON files(sha256);
 CREATE INDEX IF NOT EXISTS idx_files_model ON files(model_id);
 
 CREATE TABLE IF NOT EXISTS tags (

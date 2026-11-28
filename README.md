@@ -138,6 +138,18 @@ einen kleinen Helfer für den Rechner, auf dem Bambu Studio installiert ist. Er
 holt die Datei selbst und startet Bambu Studio damit — im Download-Ordner
 bleibt nichts liegen.
 
+Ab Helfer 1.1 öffnet „In Bambu Studio öffnen“ auf MakerWorld das gewählte
+Druckprofil wie gewohnt. Der Helfer übernimmt die fertige 3MF aus dem in Bambu
+Studio eingestellten Download-Ordner in die Bibliothek. Dort ist sie mit
+„MakerWorld“ markiert und lässt sich später erneut öffnen. Er erkennt die
+Herkunft an der Modell- oder Profilkennung in der 3MF. Bytegleiche Dateien
+werden einmal gespeichert, verschiedene Druckprofile bleiben separat erhalten.
+
+Der Import beginnt bei der ersten Aktivierung mit neuen Dateien. Ist der Server
+kurzzeitig offline, versucht der Helfer es erneut, solange die 3MF im
+Download-Ordner liegt. Für ein Update eines älteren Helfers denselben
+Installationsbefehl erneut ausführen.
+
 Den Installationsbefehl zeigt *Einstellungen → Bambu-Studio-Helfer*; er sieht so
 aus und enthält das Token dieser Instanz:
 

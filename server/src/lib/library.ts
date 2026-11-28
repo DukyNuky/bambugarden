@@ -4,9 +4,10 @@
  * eines Wunsches — beide legen am Ende dieselben Zeilen an.
  */
 
+import { createHash } from 'node:crypto';
 import { db } from '../db/index.js';
 import { detectKind, parseStl, parseThreeMf } from './parse.js';
-import { safeName, storeBuffer, storeThumbnail } from './storage.js';
+import { deleteFile, deleteThumbnail, safeName, storeBuffer, storeThumbnail } from './storage.js';
 
 export type FileRow = {
   id: number;
@@ -56,8 +57,12 @@ export async function ingest(
   originalName: string,
   clientThumb?: Buffer,
 ): Promise<FileRow> {
+  const file = await prepareFile(buffer, originalName, clientThumb);
+  return attachFile(modelId, userId, originalName, file);
+}
+
+async function prepareFile(buffer: Buffer, originalName: string, clientThumb?: Buffer) {
   const kind = detectKind(originalName);
-  const stored = await storeBuffer(buffer, originalName);
 
   let meta: unknown = {};
   let thumb: string | null = null;
@@ -72,6 +77,18 @@ export async function ingest(
     else if (clientThumb?.length) thumb = await storeThumbnail(clientThumb);
   }
 
+  try {
+    return { kind, meta, thumb, stored: await storeBuffer(buffer, originalName) };
+  } catch (error) {
+    if (thumb) await deleteThumbnail(thumb);
+    throw error;
+  }
+}
+
+function attachFile(
+  modelId: number, userId: number | null, originalName: string,
+  { kind, meta, thumb, stored }: Awaited<ReturnType<typeof prepareFile>>,
+): FileRow {
   const result = db
     .prepare(
       `INSERT INTO files (model_id, filename, orig_name, kind, size, sha256, thumb, meta, created_by)
@@ -102,7 +119,7 @@ export async function ingest(
 }
 
 export function createModel(
-  userId: number,
+  userId: number | null,
   title: string,
   fields: Record<string, string> = {},
 ): number {
@@ -132,4 +149,32 @@ export function titleFromFilename(name: string): string {
       .replace(/[_]+/g, ' ')
       .trim() || name
   );
+}
+
+/** Ein kompletter Download entspricht genau einem Druckprofil in der Bibliothek. */
+export async function archiveProfile(buffer: Buffer, name: string, title: string, designer: string) {
+  const hash = createHash('sha256').update(buffer).digest('hex');
+  const lookup = db.prepare('SELECT model_id AS id FROM files WHERE sha256 = ? LIMIT 1');
+  const existing = () => lookup.get(hash) as { id: number } | undefined;
+  const found = existing();
+  if (found) return found;
+
+  const file = await prepareFile(buffer, name);
+  let attached = false;
+  try {
+    const result = db.transaction(() => {
+      const duplicate = existing();
+      if (duplicate) return { id: duplicate.id, created: false };
+      const id = createModel(null, title || titleFromFilename(name), { designer, tags: 'MakerWorld' });
+      attachFile(id, null, name, file);
+      return { id, created: true };
+    }).immediate();
+    attached = result.created;
+    return { id: result.id };
+  } finally {
+    if (!attached) {
+      await deleteFile(file.stored.filename);
+      if (file.thumb) await deleteThumbnail(file.thumb);
+    }
+  }
 }

@@ -24,6 +24,7 @@ Nur Standardbibliothek, damit auf dem Desktop nichts nachinstalliert werden muss
 from __future__ import annotations
 
 import glob
+import http.client
 import hmac
 import json
 import os
@@ -31,13 +32,19 @@ import re
 import shlex
 import shutil
 import subprocess
+import sqlite3
+import stat
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
+from pathlib import Path
+from xml.parsers import expat
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "bambugarden"
@@ -232,6 +239,135 @@ def open_from_bambugarden(config: dict, url: str, name: str) -> dict:
     return {"ok": True, "file": path, "command": command}
 
 
+# ---------------------------------------------------------------- MakerWorld-Archiv
+
+def studio_download_dirs():
+    home = Path.home()
+    config_roots = [
+        Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config"),
+        home / ".var/app/com.bambulab.BambuStudio/config",
+    ]
+    folders = set()
+    for root in config_roots:
+        try:
+            studio = json.loads((root / "BambuStudio/BambuStudio.conf").read_text())
+            folder = Path(studio["app"]["download_path"]).expanduser()
+            if folder.is_absolute() and folder.is_dir():
+                folders.add(folder)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return folders
+
+
+def makerworld_metadata(handle):
+    # Einige Profile tragen ihre Kennungen erst hinter den Meshes. Der
+    # Streaming-Parser hält auch bei großen Modellen nur die Textfelder.
+    fields = {}
+    field = None
+    depth = 0
+
+    def start(tag, attrs):
+        nonlocal depth, field
+        depth += 1
+        if depth == 2 and tag == "metadata":
+            key = attrs.get("name")
+            if key in ("DesignModelId", "DesignProfileId", "Title", "Designer"):
+                field = key
+                fields[key] = ""
+
+    def end(tag):
+        nonlocal depth, field
+        if depth == 2:
+            field = None
+        depth -= 1
+
+    def content(text):
+        if field:
+            fields[field] += text[:max(0, 250 - len(fields[field]))]
+
+    def reject_doctype(*_):
+        raise ValueError("Unerwartete Dokumenttypdefinition in der 3MF")
+
+    with zipfile.ZipFile(handle) as archive:
+        model = next((n for n in archive.namelist() if n.lower() == "3d/3dmodel.model"), None)
+        if not model:
+            return None
+        with archive.open(model) as xml:
+            parser = expat.ParserCreate()
+            parser.StartElementHandler = start
+            parser.EndElementHandler = end
+            parser.CharacterDataHandler = content
+            parser.StartDoctypeDeclHandler = reject_doctype
+            parser.ParseFile(xml)
+    return fields if fields.get("DesignModelId") or fields.get("DesignProfileId") else None
+
+
+def upload_profile(config, handle, size, name, metadata):
+    origin = urllib.parse.urlsplit(config["origins"][0])
+    client = http.client.HTTPSConnection if origin.scheme == "https" else http.client.HTTPConnection
+    conn = client(origin.hostname, origin.port, timeout=DOWNLOAD_TIMEOUT)
+    try:
+        handle.seek(0)
+        headers = {
+            "Authorization": "Bearer " + config["token"],
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(size),
+            "X-Filename": urllib.parse.quote(name[:180]),
+            "X-Title": urllib.parse.quote(metadata.get("Title", "")[:250]),
+            "X-Designer": urllib.parse.quote(metadata.get("Designer", "")[:200]),
+        }
+        conn.request("POST", origin.path.rstrip("/") + "/api/helper/archive", handle, headers)
+        response = conn.getresponse()
+        if response.status != 200 or not json.loads(response.read(4096)).get("id"):
+            raise ValueError(f"Archiv antwortet mit HTTP {response.status}")
+    finally:
+        conn.close()
+
+
+def scan_downloads(config, state, since):
+    for folder in studio_download_dirs():
+        for path in folder.iterdir():
+            if path.suffix.lower() != ".3mf":
+                continue
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_ctime_ns < since:
+                    continue
+                signature = f"{info.st_ino}-{info.st_ctime_ns}-{info.st_size}"
+                if state.execute("SELECT 1 FROM seen WHERE path=? AND signature=?",
+                                 (str(path), signature)).fetchone():
+                    continue
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
+                    metadata = makerworld_metadata(handle)
+                    if metadata is not None:
+                        upload_profile(config, handle, info.st_size, path.name, metadata)
+                        log(f"In Bibliothek gesichert: {path.name}")
+                state.execute("INSERT OR REPLACE INTO seen VALUES (?, ?)", (str(path), signature))
+                state.commit()
+            except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile,
+                    expat.ExpatError, RuntimeError) as error:
+                log(f"Archivierung von {path.name} ausstehend: {error}")
+
+
+def watch_downloads(config):
+    if not config.get("token") or not config.get("origins"):
+        return
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with sqlite3.connect(os.path.join(CONFIG_DIR, "archive.sqlite")) as state:
+        state.execute("CREATE TABLE IF NOT EXISTS activation (origin TEXT PRIMARY KEY, since INTEGER)")
+        state.execute("CREATE TABLE IF NOT EXISTS seen (path TEXT PRIMARY KEY, signature TEXT)")
+        origin = config["origins"][0]
+        state.execute("INSERT OR IGNORE INTO activation VALUES (?, ?)", (origin, time.time_ns()))
+        since = state.execute("SELECT since FROM activation WHERE origin=?", (origin,)).fetchone()[0]
+        state.commit()
+        while True:
+            try:
+                scan_downloads(config, state, since)
+            except (OSError, sqlite3.Error) as error:
+                log(f"Download-Ordner wird erneut geprüft: {error}")
+            time.sleep(15)
+
+
 # ---------------------------------------------------------------- HTTP
 
 
@@ -370,6 +506,7 @@ def serve(config: dict) -> int:
 
     # Nur auf dem Loopback lauschen — der Helfer soll aus dem Netz unsichtbar sein.
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=watch_downloads, args=(config,), daemon=True).start()
     studio = find_studio(config)
     log(f"Version {VERSION} lauscht auf 127.0.0.1:{port}")
     log(f"Bambu Studio: {' '.join(studio) if studio else 'nicht gefunden (xdg-open wird benutzt)'}")
