@@ -152,7 +152,10 @@ export function titleFromFilename(name: string): string {
 }
 
 /** Ein kompletter Download entspricht genau einem Druckprofil in der Bibliothek. */
-export async function archiveProfile(buffer: Buffer, name: string, title: string, designer: string) {
+export async function archiveProfile(
+  buffer: Buffer, name: string, title: string, designer: string,
+  userId: number | null = null, tag = 'MakerWorld',
+) {
   const hash = createHash('sha256').update(buffer).digest('hex');
   const lookup = db.prepare('SELECT model_id AS id FROM files WHERE sha256 = ? LIMIT 1');
   const existing = () => lookup.get(hash) as { id: number } | undefined;
@@ -165,8 +168,8 @@ export async function archiveProfile(buffer: Buffer, name: string, title: string
     const result = db.transaction(() => {
       const duplicate = existing();
       if (duplicate) return { id: duplicate.id, created: false };
-      const id = createModel(null, title || titleFromFilename(name), { designer, tags: 'MakerWorld' });
-      attachFile(id, null, name, file);
+      const id = createModel(userId, title || titleFromFilename(name), { designer, tags: tag });
+      attachFile(id, userId, name, file);
       return { id, created: true };
     }).immediate();
     attached = result.created;

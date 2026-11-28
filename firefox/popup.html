@@ -1,0 +1,14 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>BambuGarden</title>
+<link rel="stylesheet" href="popup.css">
+<main><h1>BambuGarden</h1>
+<div id="connect"><label for="code">Verbindungscode aus den BambuGarden-Einstellungen</label>
+<input type="password" id="code" autocomplete="off">
+<button id="pair">Verbinden</button></div>
+<section id="account" hidden><strong id="username"></strong>
+<label><input type="checkbox" id="maker"> MakerWorld-Druckprofile sichern</label>
+<label><input type="checkbox" id="models"> STL- und 3MF-Downloads von anderen Seiten sichern</label>
+<p>Aktivierte Importe werden in die gemeinsame Bibliothek hochgeladen.</p>
+<button id="choose">Lokale STL oder 3MF auswählen</button>
+<button id="disconnect">Verbindung trennen</button></section>
+<p role="status" id="status"></p><a id="last" hidden target="_blank" rel="noreferrer">Modell öffnen</a>
+</main><script src="popup.js"></script></html>

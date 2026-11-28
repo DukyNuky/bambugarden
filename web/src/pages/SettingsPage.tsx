@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import FirefoxExtension from '../components/FirefoxExtension';
 import HelperInstall from '../components/HelperInstall';
 import { IconCheck, IconRefresh } from '../components/Icons';
 import { VersionPanel } from '../components/VersionBadge';
@@ -194,6 +195,7 @@ export default function SettingsPage() {
 
         <VersionPanel />
 
+        <FirefoxExtension />
         <HelperPanel />
 
         <div className="panel">
