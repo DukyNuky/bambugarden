@@ -8,6 +8,7 @@ import {
   IconFile,
   IconLibrary,
   IconPlus,
+  IconRefresh,
   IconSlice,
   IconStar,
   IconTrash,
@@ -100,6 +101,9 @@ export default function ModelPage() {
       const outcome = await openPrintFile(file.id, file.orig_name);
 
       if (outcome.kind === 'helper') toast(`„${file.orig_name}“ wird in Bambu Studio geöffnet`);
+      else if (outcome.kind === 'direct') {
+        toast(`„${file.orig_name}“ geladen — im Browser „Ähnliche Dateien immer öffnen“ für 1-Klick-Start aktivieren`);
+      }
       else if (outcome.kind === 'protocol') setShare(outcome.link);
       else if (outcome.kind === 'helper-missing') {
         setHelperPrompt({ link: outcome.link, file, error: outcome.error });
@@ -173,7 +177,21 @@ export default function ModelPage() {
             )}
           </div>
         </div>
-        <div className="row">
+        <div className="row row-wrap" style={{ gap: 8 }}>
+          {openable.length > 0 && (
+            <button
+              className="btn btn-primary"
+              disabled={busyFile === openable[0].id}
+              onClick={() => handleOpen(openable[0])}
+            >
+              {busyFile === openable[0].id ? (
+                <IconRefresh size={16} className="spin" />
+              ) : (
+                <IconSlice size={16} />
+              )}
+              <span>In Bambu Studio öffnen</span>
+            </button>
+          )}
           <button
             className={`btn${model.is_favorite ? ' btn-primary' : ''}`}
             onClick={async () => {

@@ -251,6 +251,9 @@ export default function LibraryPage() {
       const outcome = await openPrintFile(fileId);
 
       if (outcome.kind === 'helper') toast(`„${title}“ wird in Bambu Studio geöffnet`);
+      else if (outcome.kind === 'direct') {
+        toast(`„${title}“ geladen — im Browser „Ähnliche Dateien immer öffnen“ für 1-Klick-Start aktivieren`);
+      }
       else if (outcome.kind === 'protocol') setShare(outcome.link);
       else if (outcome.kind === 'helper-missing') {
         setHelperPrompt({ link: outcome.link, name: title, error: outcome.error, fileId });

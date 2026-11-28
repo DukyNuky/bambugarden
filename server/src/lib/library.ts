@@ -200,6 +200,125 @@ export async function archiveProfile(
 }
 
 /**
+ * Entpackt alle lesbaren STL-, 3MF- und G-Code-Dateien aus einem ZIP-Puffer
+ * und hängt sie an ein bestehendes Modell an. Gibt die Anzahl der angehängten
+ * Dateien zurück (0, wenn das ZIP keine Druckdateien enthält).
+ */
+export async function ingestZipIntoModel(
+  modelId: number,
+  userId: number | null,
+  buffer: Buffer,
+): Promise<number> {
+  let zip: AdmZip;
+  try {
+    zip = new AdmZip(buffer);
+  } catch {
+    return 0;
+  }
+
+  const maxTotalBytes = Math.max(config.maxUploadMb * 1024 * 1024 * 2, 128 * 1024 * 1024);
+  const maxFiles = 100;
+
+  type Candidate = { entryPath: string; baseName: string; data: Buffer; hash: string };
+  const candidates: Candidate[] = [];
+  let previewImage: { score: number; data: Buffer } | null = null;
+  let totalBytes = 0;
+
+  for (const entry of zip.getEntries()) {
+    if (entry.isDirectory) continue;
+    const rawPath = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rawPath || rawPath.includes('..')) continue;
+    const segments = rawPath.split('/').filter(Boolean);
+    if (segments.some(seg => seg === '__MACOSX' || seg.startsWith('.'))) continue;
+    const baseName = segments[segments.length - 1] ?? '';
+    if (!baseName) continue;
+
+    const isPrintExt = /\.(stl|3mf|gcode|bgcode)$/i.test(baseName);
+    if (isPrintExt) {
+      if (candidates.length >= maxFiles) continue;
+      if (entry.header.size > config.maxUploadMb * 1024 * 1024) continue;
+      const data = entry.getData();
+      totalBytes += data.length;
+      if (totalBytes > maxTotalBytes) {
+        throw new Error('Entpacktes ZIP überschreitet das Größenlimit');
+      }
+      if (/\.(stl|3mf)$/i.test(baseName) && !isPrintableFile(baseName, data)) continue;
+      const hash = createHash('sha256').update(data).digest('hex');
+      candidates.push({ entryPath: rawPath, baseName, data, hash });
+    } else if (/\.(png|jpe?g|webp)$/i.test(baseName) && entry.header.size > 0 && entry.header.size <= 10 * 1024 * 1024) {
+      const lower = rawPath.toLowerCase();
+      const score = /(preview|cover|thumb|display|render)/.test(lower) ? 3 : lower.includes('images/') ? 2 : 1;
+      if (!previewImage || score > previewImage.score) {
+        previewImage = { score, data: entry.getData() };
+      }
+    }
+  }
+
+  if (candidates.length === 0) return 0;
+
+  const uniqueMap = new Map<string, Candidate>();
+  for (const c of candidates) {
+    if (!uniqueMap.has(c.hash)) uniqueMap.set(c.hash, c);
+  }
+  const unique = [...uniqueMap.values()].sort((a, b) => {
+    const rank = (n: string) => (/\.3mf$/i.test(n) ? 0 : /\.(gcode|bgcode)$/i.test(n) ? 1 : 2);
+    const diff = rank(a.baseName) - rank(b.baseName);
+    if (diff !== 0) return diff;
+    return a.entryPath.localeCompare(b.entryPath, 'de', { numeric: true, sensitivity: 'base' });
+  });
+
+  const baseCounts = new Map<string, number>();
+  for (const c of unique) {
+    const key = c.baseName.toLowerCase();
+    baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
+  }
+
+  const prepared: { displayName: string; file: Awaited<ReturnType<typeof prepareFile>> }[] = [];
+  let fallbackThumb: string | null = null;
+  let attached = false;
+
+  try {
+    for (const c of unique) {
+      const parts = c.entryPath.split('/').filter(Boolean);
+      const displayName = (baseCounts.get(c.baseName.toLowerCase()) ?? 0) > 1 && parts.length > 1
+        ? `${parts[parts.length - 2]} - ${c.baseName}`
+        : c.baseName;
+      prepared.push({ displayName, file: await prepareFile(c.data, displayName) });
+    }
+
+    const hasThumb = prepared.some(p => Boolean(p.file.thumb));
+    if (!hasThumb && previewImage) {
+      try {
+        fallbackThumb = await storeThumbnail(previewImage.data);
+      } catch {
+        fallbackThumb = null;
+      }
+    }
+
+    db.transaction(() => {
+      for (const item of prepared) {
+        attachFile(modelId, userId, item.displayName, item.file);
+      }
+      if (fallbackThumb) {
+        db.prepare("UPDATE models SET thumb = ? WHERE id = ? AND (thumb IS NULL OR thumb = '')")
+          .run(fallbackThumb, modelId);
+      }
+    }).immediate();
+
+    attached = true;
+    return prepared.length;
+  } finally {
+    if (!attached) {
+      for (const item of prepared) {
+        await deleteFile(item.file.stored.filename);
+        if (item.file.thumb) await deleteThumbnail(item.file.thumb);
+      }
+      if (fallbackThumb) await deleteThumbnail(fallbackThumb);
+    }
+  }
+}
+
+/**
  * Entpackt ein ZIP-Archiv einer 3D-Druck-Plattform und legt alle enthaltenen
  * STL-/3MF-Dateien als ein gemeinsames Projekt (mit mehreren Platten/Teilen) an.
  */

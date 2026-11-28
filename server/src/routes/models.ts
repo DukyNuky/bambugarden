@@ -8,6 +8,7 @@ import { currentUser, requireUser } from '../lib/auth.js';
 import {
   createModel,
   ingest,
+  ingestZipIntoModel,
   setTags,
   tagsOf,
   titleFromFilename,
@@ -43,9 +44,16 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
       // RFC 5987 — daran halten sich Browser wie auch der BambuGarden-Helfer.
       const name = safeName(file.orig_name);
       const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+      const mime = /\.3mf$/i.test(name)
+        ? 'model/3mf'
+        : /\.stl$/i.test(name)
+          ? 'model/stl'
+          : /\.(gcode|bgcode)$/i.test(name)
+            ? 'text/x.gcode'
+            : 'application/octet-stream';
 
       reply
-        .header('Content-Type', 'application/octet-stream')
+        .header('Content-Type', mime)
         .header('Content-Length', String(file.size))
         .header(
           'Content-Disposition',
@@ -292,6 +300,15 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
 
       if (!uploads.length) return reply.code(400).send({ error: 'Keine Datei empfangen' });
 
+      const ingestOrUnpack = async (modelId: number, upload: { buffer: Buffer; name: string }) => {
+        if (/\.zip$/i.test(upload.name)) {
+          const count = await ingestZipIntoModel(modelId, userId, upload.buffer);
+          if (count > 0) return count;
+        }
+        await ingest(modelId, userId, upload.buffer, upload.name, thumbs.get(upload.name));
+        return 1;
+      };
+
       if (fields.mode === 'single') {
         const created: { id: number; title: string }[] = [];
 
@@ -303,7 +320,7 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
             uploads.length === 1 && fields.title?.trim() ? fields.title.trim() : title,
             fields,
           );
-          await ingest(modelId, userId, upload.buffer, upload.name, thumbs.get(upload.name));
+          await ingestOrUnpack(modelId, upload);
           created.push({ id: modelId, title });
         }
 
@@ -316,11 +333,12 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         fields,
       );
 
+      let totalFiles = 0;
       for (const upload of uploads) {
-        await ingest(modelId, userId, upload.buffer, upload.name, thumbs.get(upload.name));
+        totalFiles += await ingestOrUnpack(modelId, upload);
       }
 
-      return { mode: 'project', id: modelId, files: uploads.length };
+      return { mode: 'project', id: modelId, files: totalFiles };
     });
 
     /** Weitere Dateien zu einem bestehenden Model. */
@@ -331,14 +349,23 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
       }
       if (!request.isMultipart()) return reply.code(400).send({ error: 'Multipart-Upload erwartet' });
 
-      const added: FileRow[] = [];
+      let added = 0;
       for await (const part of request.parts()) {
         if (part.type !== 'file') continue;
         const buffer = await part.toBuffer();
         if (!buffer.length) continue;
-        added.push(await ingest(modelId, request.user!.id, buffer, part.filename || 'unbenannt'));
+        const filename = part.filename || 'unbenannt';
+        if (/\.zip$/i.test(filename)) {
+          const unpacked = await ingestZipIntoModel(modelId, request.user!.id, buffer);
+          if (unpacked > 0) {
+            added += unpacked;
+            continue;
+          }
+        }
+        await ingest(modelId, request.user!.id, buffer, filename);
+        added += 1;
       }
-      return { added: added.length };
+      return { added };
     });
 
     secured.delete<{ Params: { id: string } }>('/api/files/:id', async (request, reply) => {

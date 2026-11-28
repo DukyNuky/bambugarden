@@ -214,11 +214,21 @@ export default function SettingsPage() {
                 setOpenMode(next);
               }}
             >
-              <option value="helper">Über den Helfer in Bambu Studio öffnen (empfohlen)</option>
-              <option value="download">Datei herunterladen</option>
+              <option value="auto">Automatisch: Helfer wenn aktiv, sonst Direkt-Download (empfohlen)</option>
+              <option value="helper">Nur über den Helfer in Bambu Studio öffnen</option>
+              <option value="download">Immer direkt herunterladen</option>
               <option value="protocol">bambustudio:// aufrufen</option>
             </select>
           </div>
+
+          {openMode === 'auto' && (
+            <div className="muted" style={{ fontSize: 13 }}>
+              Wenn der lokale Helfer läuft, startet Bambu Studio direkt. Ohne Helfer (z. B. auf
+              Windows-Rechnern) lädt der Browser die 3MF/STL direkt mit passendem Dateityp herunter —
+              setzt man im Browser einmalig „Ähnliche Dateien immer öffnen“, öffnet jeder Klick
+              ebenfalls direkt in Bambu Studio.
+            </div>
+          )}
 
           {openMode === 'helper' && (
             <div className="muted" style={{ fontSize: 13 }}>

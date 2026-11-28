@@ -20,14 +20,14 @@ export type ShareLink = {
  *   Hosts (MakerWorld & Co.) und lehnt selbstgehostete Instanzen mit dem
  *   Hinweis ab, die Datei manuell herunterzuladen. Deshalb nicht die Vorgabe.
  */
-export type OpenMode = 'helper' | 'download' | 'protocol';
+export type OpenMode = 'auto' | 'helper' | 'download' | 'protocol';
 
 const STORAGE_KEY = 'bambugarden.openMode';
-const MODES: OpenMode[] = ['helper', 'download', 'protocol'];
+const MODES: OpenMode[] = ['auto', 'helper', 'download', 'protocol'];
 
 export function getOpenMode(): OpenMode {
   const stored = localStorage.getItem(STORAGE_KEY) as OpenMode | null;
-  return stored && MODES.includes(stored) ? stored : 'helper';
+  return stored && MODES.includes(stored) ? stored : 'auto';
 }
 
 export function setOpenMode(mode: OpenMode): void {
@@ -54,6 +54,7 @@ export function downloadFile(fileId: number): void {
  */
 export type OpenOutcome =
   | { kind: 'helper'; name: string }
+  | { kind: 'direct'; name: string }
   | { kind: 'download' }
   | { kind: 'protocol'; link: ShareLink }
   | { kind: 'helper-missing'; link: ShareLink; name: string; error?: string };
@@ -61,10 +62,10 @@ export type OpenOutcome =
 /**
  * Öffnet eine Datei entsprechend der gewählten Einstellung.
  *
- * Im Helfer-Modus wird bei jedem Klick nachgesehen, ob der Helfer läuft: die
- * Anfrage geht an 127.0.0.1 und ist entweder sofort da oder sofort abgelehnt.
- * Fehlt er, kommt der Link trotzdem zurück, damit der Dialog den Download
- * anbieten kann statt in einer Sackgasse zu enden.
+ * Im Auto-Modus wird kurz geprüft, ob der Helfer läuft. Falls ja, öffnet er
+ * direkt in Bambu Studio; falls nein, startet ohne Umweg der Direkt-Download
+ * mit korrektem 3MF/STL-MIME-Typ (mit „Ähnliche Dateien immer öffnen“ im
+ * Browser startet Bambu Studio damit ebenfalls per 1 Klick, ganz ohne Helfer).
  */
 export async function openPrintFile(fileId: number, name = ''): Promise<OpenOutcome> {
   const mode = getOpenMode();
@@ -81,13 +82,24 @@ export async function openPrintFile(fileId: number, name = ''): Promise<OpenOutc
   }
 
   const running = await probeHelper();
-  const link = await shareLink(fileId);
-  if (!running) return { kind: 'helper-missing', link, name };
+  if (!running) {
+    if (mode === 'auto') {
+      downloadFile(fileId);
+      return { kind: 'direct', name };
+    }
+    const link = await shareLink(fileId);
+    return { kind: 'helper-missing', link, name };
+  }
 
+  const link = await shareLink(fileId);
   try {
     await openViaHelper(link.downloadUrl, name);
     return { kind: 'helper', name };
   } catch (error) {
+    if (mode === 'auto') {
+      downloadFile(fileId);
+      return { kind: 'direct', name };
+    }
     return { kind: 'helper-missing', link, name, error: (error as Error).message };
   }
 }

@@ -203,7 +203,7 @@ export default function UploadDialog({
         <IconUpload size={26} className="faint" />
         <div style={{ marginTop: 8, fontWeight: 500 }}>Dateien hierher ziehen</div>
         <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
-          STL, 3MF, G-Code oder Bilder — auch mehrere auf einmal
+          STL, 3MF, ZIP (wird automatisch entpackt), G-Code oder Bilder — auch mehrere auf einmal
         </div>
         <input
           ref={inputRef}
