@@ -101,10 +101,10 @@ export default function ModelPage() {
       const outcome = await openPrintFile(file.id, file.orig_name);
 
       if (outcome.kind === 'helper') toast(`„${file.orig_name}“ wird in Bambu Studio geöffnet`);
+      else if (outcome.kind === 'protocol') toast(`„${file.orig_name}“ wird an Bambu Studio übergeben`);
       else if (outcome.kind === 'direct') {
         toast(`„${file.orig_name}“ geladen — im Browser „Ähnliche Dateien immer öffnen“ für 1-Klick-Start aktivieren`);
       }
-      else if (outcome.kind === 'protocol') setShare(outcome.link);
       else if (outcome.kind === 'helper-missing') {
         setHelperPrompt({ link: outcome.link, file, error: outcome.error });
       }

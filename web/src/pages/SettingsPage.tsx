@@ -214,19 +214,17 @@ export default function SettingsPage() {
                 setOpenMode(next);
               }}
             >
-              <option value="auto">Automatisch: Helfer wenn aktiv, sonst Direkt-Download (empfohlen)</option>
+              <option value="protocol">Direkt über bambustudio:// öffnen — wie MakerWorld (empfohlen, kein Helfer nötig)</option>
+              <option value="auto">Automatisch: Helfer wenn aktiv, sonst Direkt-Download</option>
               <option value="helper">Nur über den Helfer in Bambu Studio öffnen</option>
               <option value="download">Immer direkt herunterladen</option>
-              <option value="protocol">bambustudio:// aufrufen</option>
             </select>
           </div>
 
           {openMode === 'auto' && (
             <div className="muted" style={{ fontSize: 13 }}>
-              Wenn der lokale Helfer läuft, startet Bambu Studio direkt. Ohne Helfer (z. B. auf
-              Windows-Rechnern) lädt der Browser die 3MF/STL direkt mit passendem Dateityp herunter —
-              setzt man im Browser einmalig „Ähnliche Dateien immer öffnen“, öffnet jeder Klick
-              ebenfalls direkt in Bambu Studio.
+              Wenn der lokale Helfer läuft, startet Bambu Studio direkt. Ohne Helfer lädt der
+              Browser die 3MF/STL direkt mit passendem Dateityp herunter.
             </div>
           )}
 
@@ -246,11 +244,10 @@ export default function SettingsPage() {
           )}
 
           {openMode === 'protocol' && (
-            <div className="alert alert-error" style={{ marginBottom: 0 }}>
-              Bambu Studio lädt über <span className="mono">bambustudio://</span> nur von seinen
-              eigenen Servern (MakerWorld) und lehnt selbstgehostete Adressen mit dem Hinweis ab,
-              die Datei manuell herunterzuladen. Diese Einstellung ist deshalb nur sinnvoll, wenn
-              eine künftige Bambu-Studio-Version das ändert.
+            <div className="muted" style={{ fontSize: 13 }}>
+              Ruft Bambu Studio direkt über <span className="mono">bambustudio://</span> auf (Linux
+              &amp; Windows, ganz ohne Helfer). Bambu Studio zeigt einmalig einen Hinweis auf die
+              Drittanbieter-Quelle — mit „Ja“ öffnet sich die Datei direkt.
             </div>
           )}
 

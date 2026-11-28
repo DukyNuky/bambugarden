@@ -27,7 +27,7 @@ const MODES: OpenMode[] = ['auto', 'helper', 'download', 'protocol'];
 
 export function getOpenMode(): OpenMode {
   const stored = localStorage.getItem(STORAGE_KEY) as OpenMode | null;
-  return stored && MODES.includes(stored) ? stored : 'auto';
+  return stored && MODES.includes(stored) ? stored : 'protocol';
 }
 
 export function setOpenMode(mode: OpenMode): void {
