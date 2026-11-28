@@ -58,10 +58,10 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (secured) => {
     secured.addHook('preHandler', requireUser);
 
-    secured.get<{ Querystring: { search?: string; tag?: string; favorites?: string; sort?: string } }>(
+    secured.get<{ Querystring: { search?: string; tag?: string; collection?: string; favorites?: string; sort?: string } }>(
       '/api/models',
       async (request) => {
-        const { search = '', tag = '', favorites, sort = 'recent' } = request.query;
+        const { search = '', tag = '', collection = '', favorites, sort = 'recent' } = request.query;
         const userId = request.user!.id;
 
         const where: string[] = [];
@@ -77,6 +77,13 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
             'EXISTS (SELECT 1 FROM model_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.model_id = m.id AND t.name = ?)',
           );
           params.push(tag.trim());
+        }
+        const collectionId = Number(collection);
+        if (Number.isInteger(collectionId) && collectionId > 0) {
+          where.push(
+            'EXISTS (SELECT 1 FROM collection_models cm WHERE cm.model_id = m.id AND cm.collection_id = ?)',
+          );
+          params.push(collectionId);
         }
         if (favorites === '1') where.push('fav.model_id IS NOT NULL');
 

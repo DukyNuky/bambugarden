@@ -1,7 +1,7 @@
 :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
 body { margin: 0; width: 320px; }
 main { padding: 16px; }
-h1 { font-size: 19px; margin: 0 0 12px; }
+h1.brand { display: flex; align-items: center; gap: 9px; font-size: 19px; margin: 0 0 12px; }
 label, strong { display: block; margin: 8px 0; }
 input[type=password] { width: 100%; box-sizing: border-box; }
 button { padding: 5px 9px; margin: 7px 3px 0 0; }

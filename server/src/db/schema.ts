@@ -76,6 +76,22 @@ CREATE TABLE IF NOT EXISTS favorites (
   PRIMARY KEY (user_id, model_id)
 );
 
+CREATE TABLE IF NOT EXISTS collections (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  color      TEXT NOT NULL DEFAULT '#00ae42',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS collection_models (
+  collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+  model_id      INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+  added_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (collection_id, model_id)
+);
+CREATE INDEX IF NOT EXISTS idx_collection_models_model ON collection_models(model_id);
+
 CREATE TABLE IF NOT EXISTS wishlist (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   url        TEXT NOT NULL,

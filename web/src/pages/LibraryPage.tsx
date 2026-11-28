@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  IconClose,
   IconDownload,
+  IconFolder,
   IconLibrary,
   IconPlus,
   IconRefresh,
@@ -16,6 +18,7 @@ import UploadDialog from '../components/UploadDialog';
 import { api, type ModelSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
+import { DRAG_MODEL_MIME, useCollections } from '../lib/collections';
 import { relativeTime } from '../lib/format';
 import { useToast } from '../lib/toast';
 
@@ -23,18 +26,23 @@ function ModelCard({
   model,
   canDelete,
   busy,
+  activeCollectionId,
   onToggleFavorite,
   onDelete,
   onOpenInStudio,
+  onRemoveFromCollection,
 }: {
   model: ModelSummary;
   canDelete: boolean;
   busy: boolean;
+  activeCollectionId: number | null;
   onToggleFavorite: (id: number) => void;
   onDelete: (model: ModelSummary) => void;
   onOpenInStudio: (model: ModelSummary) => void;
+  onRemoveFromCollection?: (model: ModelSummary) => void;
 }) {
   const navigate = useNavigate();
+  const [dragging, setDragging] = useState(false);
   const downloadMode = getOpenMode() === 'download';
   const studioTitle = !downloadMode
     ? 'In Bambu Studio öffnen'
@@ -42,11 +50,29 @@ function ModelCard({
       ? 'Druckfertige Datei herunterladen'
       : 'Datei zum Slicen herunterladen';
 
+  function handleDragStart(event: React.DragEvent) {
+    const payload = JSON.stringify({
+      id: model.id,
+      title: model.title,
+      fromCollectionId: activeCollectionId,
+    });
+    event.dataTransfer.setData(DRAG_MODEL_MIME, payload);
+    event.dataTransfer.setData('text/plain', payload);
+    event.dataTransfer.effectAllowed = 'move';
+    setDragging(true);
+  }
+
   return (
-    <article className="model-card" onClick={() => navigate(`/model/${model.id}`)}>
+    <article
+      className={`model-card${dragging ? ' dragging' : ''}`}
+      draggable
+      onDragStart={handleDragStart}
+      onDragEnd={() => setDragging(false)}
+      onClick={() => navigate(`/model/${model.id}`)}
+    >
       <div className="model-thumb">
         {model.thumb ? (
-          <img src={`/api/thumbs/${model.thumb}`} alt="" loading="lazy" />
+          <img src={`/api/thumbs/${model.thumb}`} alt="" loading="lazy" draggable={false} />
         ) : (
           <IconLibrary size={34} className="model-thumb-empty" />
         )}
@@ -84,6 +110,20 @@ function ModelCard({
           >
             <IconStar size={15} filled={Boolean(model.is_favorite)} />
           </button>
+
+          {activeCollectionId && onRemoveFromCollection && (
+            <button
+              className="card-btn"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRemoveFromCollection(model);
+              }}
+              aria-label="Aus Sammlung entfernen"
+              title="Aus Sammlung entfernen"
+            >
+              <IconClose size={14} />
+            </button>
+          )}
 
           {canDelete && (
             <button
@@ -148,13 +188,22 @@ export default function LibraryPage() {
   const [busyFile, setBusyFile] = useState<number | null>(null);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
+  const { collections, revision, removeModel, renameCollection } = useCollections();
+
+  const rawCol = Number(searchParams.get('sammlung') || 0);
+  const activeCollectionId = Number.isInteger(rawCol) && rawCol > 0 ? rawCol : null;
+  const activeCollection = activeCollectionId
+    ? collections.find((c) => c.id === activeCollectionId) ?? null
+    : null;
 
   const load = useCallback(async () => {
     const params = new URLSearchParams();
     if (search.trim()) params.set('search', search.trim());
     if (activeTag) params.set('tag', activeTag);
+    if (activeCollectionId) params.set('collection', String(activeCollectionId));
     if (onlyFavorites) params.set('favorites', '1');
     params.set('sort', sort);
 
@@ -165,7 +214,7 @@ export default function LibraryPage() {
     setModels(modelData.models);
     setTags(tagData.tags);
     setLoading(false);
-  }, [search, activeTag, onlyFavorites, sort]);
+  }, [search, activeTag, activeCollectionId, onlyFavorites, sort, revision]);
 
   // Suche entprellen, damit nicht bei jedem Tastendruck eine Anfrage rausgeht.
   useEffect(() => {
@@ -218,20 +267,61 @@ export default function LibraryPage() {
     void openFile(model.open_file_id, model.title);
   }
 
+  async function removeFromActiveCollection(model: ModelSummary) {
+    if (!activeCollectionId) return;
+    try {
+      await removeModel(activeCollectionId, model.id);
+      toast(`„${model.title}“ aus „${activeCollection?.name ?? 'Sammlung'}“ entfernt`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function handleRenameCollection() {
+    if (!activeCollection) return;
+    const next = prompt('Neuer Name für die Sammlung:', activeCollection.name)?.trim();
+    if (!next || next === activeCollection.name) return;
+    try {
+      await renameCollection(activeCollection.id, next);
+      toast(`Sammlung in „${next}“ umbenannt`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>Bibliothek</h1>
+          <h1 className="row" style={{ gap: 10 }}>
+            {activeCollection ? (
+              <>
+                <span style={{ color: activeCollection.color, display: 'inline-flex' }}>
+                  <IconFolder size={22} />
+                </span>
+                <span>{activeCollection.name}</span>
+              </>
+            ) : (
+              'Bibliothek'
+            )}
+          </h1>
           <div className="page-sub">
             {models.length} Model{models.length === 1 ? '' : 'e'}
             {activeTag && ` mit Tag „${activeTag}“`}
+            {activeCollection && ' · Modelle per Drag & Drop in andere Sammlungen verschieben'}
           </div>
         </div>
-        <button className="btn btn-primary" onClick={() => setUploading(true)}>
-          <IconPlus size={16} />
-          Hinzufügen
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          {activeCollection && (
+            <button className="btn" onClick={handleRenameCollection}>
+              Umbenennen
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={() => setUploading(true)}>
+            <IconPlus size={16} />
+            Hinzufügen
+          </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
@@ -285,12 +375,18 @@ export default function LibraryPage() {
         <div className="empty">
           <IconLibrary size={44} className="empty-icon" />
           <div style={{ fontWeight: 600, color: 'var(--text-muted)' }}>
-            {search || activeTag || onlyFavorites ? 'Nichts gefunden' : 'Noch nichts in der Bibliothek'}
+            {search || activeTag || onlyFavorites
+              ? 'Nichts gefunden'
+              : activeCollection
+                ? `Sammlung „${activeCollection.name}“ ist noch leer`
+                : 'Noch nichts in der Bibliothek'}
           </div>
           <div style={{ fontSize: 13, marginTop: 4 }}>
             {search || activeTag || onlyFavorites
               ? 'Filter anpassen oder Suche zurücksetzen.'
-              : 'Lade deine erste STL oder 3MF hoch.'}
+              : activeCollection
+                ? 'Ziehe Modelle aus „Alle Modelle“ per Drag & Drop links auf diese Sammlung.'
+                : 'Lade deine erste STL oder 3MF hoch.'}
           </div>
         </div>
       ) : (
@@ -301,9 +397,11 @@ export default function LibraryPage() {
               model={model}
               canDelete={user?.role === 'admin' || model.created_by === user?.id}
               busy={busyFile !== null && busyFile === model.open_file_id}
+              activeCollectionId={activeCollectionId}
               onToggleFavorite={toggleFavorite}
               onDelete={remove}
               onOpenInStudio={openInStudio}
+              onRemoveFromCollection={removeFromActiveCollection}
             />
           ))}
         </div>

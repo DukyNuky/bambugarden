@@ -1,8 +1,15 @@
 {
   "manifest_version": 2,
   "name": "BambuGarden",
-  "version": "1.0.0",
-  "description": "Sichert ausgewählte MakerWorld-Druckprofile und heruntergeladene STL- und 3MF-Dateien in der eigenen BambuGarden-Bibliothek.",
+  "version": "1.1.0",
+  "description": "Sichert ausgewählte MakerWorld-Druckprofile sowie STL-, 3MF- und ZIP-Downloads von 3D-Druck-Seiten in BambuGarden.",
+  "icons": {
+    "16": "icon.svg",
+    "32": "icon.svg",
+    "48": "icon.svg",
+    "96": "icon.svg",
+    "128": "icon.svg"
+  },
   "browser_specific_settings": {
     "gecko": {
       "id": "downloads@bambugarden.7je.de",
@@ -16,6 +23,14 @@
     "matches": ["https://makerworld.com/*", "https://*.makerworld.com/*", "https://makerworld.com.cn/*", "https://*.makerworld.com.cn/*"],
     "js": ["makerworld.js"], "run_at": "document_start"
   }],
-  "browser_action": { "default_title": "BambuGarden", "default_popup": "popup.html" },
+  "browser_action": {
+    "default_title": "BambuGarden",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon.svg",
+      "32": "icon.svg",
+      "48": "icon.svg"
+    }
+  },
   "incognito": "not_allowed"
 }

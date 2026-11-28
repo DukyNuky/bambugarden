@@ -56,6 +56,15 @@ export type User = {
   role: 'admin' | 'user';
 };
 
+export type Collection = {
+  id: number;
+  name: string;
+  color: string;
+  count: number;
+  created_by: number | null;
+  created_at: string;
+};
+
 export type ModelSummary = {
   id: number;
   title: string;

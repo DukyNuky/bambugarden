@@ -12,6 +12,7 @@ import { printerManager } from './printer/manager.js';
 import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
+import { collectionRoutes } from './routes/collections.js';
 import { extensionRoutes } from './routes/extension.js';
 import { helperRoutes } from './routes/helper.js';
 import { modelRoutes } from './routes/models.js';
@@ -93,6 +94,7 @@ async function main(): Promise<void> {
   await app.register(statsRoutes);
   await app.register(helperRoutes);
   await app.register(extensionRoutes);
+  await app.register(collectionRoutes);
 
   // Bewusst ohne Anmeldung erreichbar: so lässt sich von außen (Portainer,
   // Uptime-Monitor, curl) prüfen, welcher Stand gerade läuft.

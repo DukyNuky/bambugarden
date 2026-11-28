@@ -1,10 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import AdmZip from 'adm-zip';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireUser, type SessionUser } from '../lib/auth.js';
-import { archiveProfile } from '../lib/library.js';
+import { archiveProfile, archiveZip, isPrintableFile } from '../lib/library.js';
 import { safeName } from '../lib/storage.js';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -18,17 +17,14 @@ async function authorize(request: FastifyRequest, reply: FastifyReply) {
   request.user = user;
 }
 
-function printable(name: string, data: Buffer): boolean {
-  if (/\.stl$/i.test(name)) {
-    if (data.length >= 84 && 84 + 50 * data.readUInt32LE(80) === data.length) return true;
-    return /^\s*solid\b/i.test(data.toString('ascii', 0, 256))
-      && /endsolid\b/i.test(data.toString('ascii', Math.max(0, data.length - 1024)));
-  }
-  if (!/\.3mf$/i.test(name)) return false;
+function cleanSourceUrl(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
   try {
-    return new AdmZip(data).getEntries().some(entry => /^3d\/.*\.model$/i.test(entry.entryName));
+    const url = new URL(raw);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href.slice(0, 500) : '';
   } catch {
-    return false;
+    return '';
   }
 }
 
@@ -55,10 +51,24 @@ export async function extensionRoutes(app: FastifyInstance) {
       let name = '';
       try { name = safeName(decodeURIComponent(String(request.headers['x-filename'] ?? ''))); }
       catch { return reply.code(400).send({ error: 'Ungültiger Dateiname' }); }
-      if (!Buffer.isBuffer(request.body) || !printable(name, request.body)) {
-        return reply.code(422).send({ error: 'Keine lesbare STL- oder 3MF-Datei' });
+      if (!Buffer.isBuffer(request.body) || !request.body.length) {
+        return reply.code(422).send({ error: 'Keine lesbare Datei empfangen' });
       }
-      const tag = request.headers['x-makerworld'] === '1' ? 'MakerWorld' : '';
-      return archiveProfile(request.body, name, '', '', request.user!.id, tag);
+      const sourceUrl = cleanSourceUrl(request.headers['x-source-url']);
+      const rawSite = String(request.headers['x-source-site'] ?? '').trim().slice(0, 40);
+      const tag = request.headers['x-makerworld'] === '1' ? 'MakerWorld' : rawSite;
+
+      if (/\.zip$/i.test(name)) {
+        try {
+          return await archiveZip(request.body, name, { userId: request.user!.id, tag, sourceUrl });
+        } catch (error) {
+          return reply.code(422).send({ error: (error as Error).message });
+        }
+      }
+
+      if (!isPrintableFile(name, request.body)) {
+        return reply.code(422).send({ error: 'Keine lesbare STL-, 3MF- oder ZIP-Datei' });
+      }
+      return archiveProfile(request.body, name, '', '', request.user!.id, tag, sourceUrl);
     });
 }

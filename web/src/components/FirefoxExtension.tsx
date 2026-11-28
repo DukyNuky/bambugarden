@@ -23,8 +23,8 @@ export default function FirefoxExtension() {
   return (
     <section className="panel" id="firefox">
       <h2>Firefox-Erweiterung</h2>
-      <p>Sichert MakerWorld-Druckprofile und STL- oder 3MF-Downloads in der gemeinsamen Bibliothek.
-        Jede Person verbindet ihr eigenes Konto.</p>
+      <p>Sichert MakerWorld-Druckprofile sowie STL-, 3MF- und ZIP-Downloads (z. B. Printables, Thingiverse, Cults3D)
+        als komplette Projekte in der gemeinsamen Bibliothek. Jede Person verbindet ihr eigenes Konto.</p>
       <a className="btn" href="/bambugarden-firefox.zip" download>Erweiterung herunterladen</a>
       <p>Zum Testen in Firefox <code>about:debugging#/runtime/this-firefox</code> öffnen,
         „Temporäres Add-on laden“ wählen und die ZIP-Datei auswählen. Nach einem Firefox-Neustart

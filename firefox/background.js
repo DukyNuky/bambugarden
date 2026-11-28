@@ -2,12 +2,41 @@
 let connection;
 const ready = browser.storage.local.get('connection').then(values => { connection = values.connection; });
 const modelName = name => /\.(?:stl|3mf)$/i.test(name || '');
+const zipName = name => /\.zip$/i.test(name || '');
+const archiveName = name => modelName(name) || zipName(name);
 const leaf = path => String(path || '').split(/[\\/]/).pop();
 const current = snapshot => snapshot && snapshot.key === connection?.key && snapshot.origin === connection?.origin;
 const pending = new Map();
 const captures = new Map();
 let buffered = 0;
 const captureLimit = 512 * 1024 * 1024;
+
+// Typische 3D-Druck-Plattformen, die Projekte als ZIP mit mehreren STL/3MF-Dateien ausliefern.
+const PRINT_SITES = [
+  { match: /(^|\.)printables\.com$|(^|\.)prusaprinters\.org$/, label: 'Printables' },
+  { match: /(^|\.)thingiverse\.com$/, label: 'Thingiverse' },
+  { match: /(^|\.)cults3d\.com$/, label: 'Cults3D' },
+  { match: /(^|\.)myminifactory\.com$/, label: 'MyMiniFactory' },
+  { match: /(^|\.)thangs\.com$/, label: 'Thangs' },
+  { match: /(^|\.)makerworld\.com(\.cn)?$|(^|\.)(bblmw\.com|bblmw\.cn|bambulab\.com)$/, label: 'MakerWorld' },
+  { match: /(^|\.)makeronline\.com$/, label: 'MakerOnline' },
+  { match: /(^|\.)crealitycloud\.com$/, label: 'Creality Cloud' },
+  { match: /(^|\.)nexprint\.com$/, label: 'Nexprint' },
+  { match: /(^|\.)grabcad\.com$/, label: 'GrabCAD' },
+  { match: /(^|\.)pinshape\.com$/, label: 'Pinshape' },
+  { match: /(^|\.)youmagine\.com$/, label: 'YouMagine' },
+  { match: /(^|\.)yeggi\.com$/, label: 'Yeggi' },
+];
+
+function detectPrintSite(...values) {
+  for (const value of values) {
+    const url = webURL(value);
+    if (!url) continue;
+    const hit = PRINT_SITES.find(site => site.match.test(url.hostname));
+    if (hit) return hit.label;
+  }
+  return '';
+}
 
 function webURL(value) {
   try {
@@ -44,17 +73,23 @@ async function api(snapshot, path, options = {}) {
   return response.json();
 }
 
-async function saveModel(snapshot, blob, name, maker) {
+async function saveModel(snapshot, blob, name, maker, meta = {}) {
   if (!current(snapshot)) throw new Error('Verbindung wurde geändert.');
-  if (!blob.size || blob.size > snapshot.maxBytes || !modelName(name)) {
+  if (!blob.size || blob.size > snapshot.maxBytes || !archiveName(name)) {
     throw new Error('Dateityp oder Dateigröße für diesen Import ungeeignet.');
   }
-  const { id } = await api(snapshot, '/api/extension/archive', {
-    method: 'POST', body: blob,
-    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(leaf(name)),
-      'X-MakerWorld': maker ? '1' : '0' },
+  const headers = {
+    'Content-Type': 'application/octet-stream',
+    'X-Filename': encodeURIComponent(leaf(name)),
+    'X-MakerWorld': maker ? '1' : '0',
+  };
+  if (meta.sourceUrl) headers['X-Source-Url'] = meta.sourceUrl;
+  if (meta.sourceSite) headers['X-Source-Site'] = meta.sourceSite;
+  const { id, fileCount } = await api(snapshot, '/api/extension/archive', {
+    method: 'POST', body: blob, headers,
   });
-  await status(snapshot, 'Gesichert: ' + name, id);
+  const suffix = fileCount > 1 ? ` (${fileCount} Dateien)` : '';
+  await status(snapshot, 'Gesichert: ' + name + suffix, id);
   return id;
 }
 
@@ -65,7 +100,7 @@ function run(snapshot, key, work) {
     + ' Du kannst die heruntergeladene Datei im Add-on auswählen.')).finally(() => pending.delete(key));
 }
 
-async function retrieve(snapshot, url, name, maker) {
+async function retrieve(snapshot, url, name, maker, meta = {}) {
   const response = await fetch(url.href, {
     credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(120000),
   });
@@ -83,7 +118,7 @@ async function retrieve(snapshot, url, name, maker) {
     }
     parts.push(value);
   }
-  await saveModel(snapshot, new Blob(parts), name, maker);
+  await saveModel(snapshot, new Blob(parts), name, maker, meta);
 }
 
 function makerDownload(snapshot, value, hint, fallback = 'MakerWorld.3mf') {
@@ -162,7 +197,11 @@ function capture(request) {
   const maker = makerPage(request.documentUrl || request.originUrl) || makerPage(request.url);
   if (!(maker ? snapshot.maker : snapshot.models)) return;
   const disposition = request.responseHeaders.find(h => h.name.toLowerCase() === 'content-disposition')?.value || '';
-  if (!/\.(stl|3mf)(?:["';\s]|$)/i.test(disposition) && !modelName(new URL(request.url).pathname)) return;
+  const pathName = new URL(request.url).pathname;
+  const isModel = /\.(stl|3mf)(?:["';\s]|$)/i.test(disposition) || modelName(pathName);
+  const isPrintZip = (/\.(zip)(?:["';\s]|$)/i.test(disposition) || zipName(pathName))
+    && Boolean(detectPrintSite(request.documentUrl || request.originUrl, request.url));
+  if (!isModel && !isPrintZip) return;
   if (captures.has(request.url)) return;
   const stream = browser.webRequest.filterResponseData(request.requestId);
   const item = { size: 0, parts: [], snapshot, maker };
@@ -196,21 +235,28 @@ browser.downloads.onChanged.addListener(async delta => {
   const snapshot = connection;
   if (!snapshot) return;
   const [item] = await browser.downloads.search({ id: delta.id });
-  if (!item || item.incognito || !modelName(item.filename)) return;
+  if (!item || item.incognito || !archiveName(item.filename)) return;
   const name = leaf(item.filename);
   const url = webURL(item.url);
   if (url?.origin === snapshot.origin || webURL(item.referrer)?.origin === snapshot.origin) return;
   const entry = captures.get(item.url);
   const maker = entry?.maker || makerPage(item.referrer) || makerPage(item.url);
+  const sourceSite = detectPrintSite(item.referrer, item.url);
+  // ZIP-Archive nur automatisch importieren, wenn sie von einer bekannten 3D-Druck-Plattform stammen.
+  if (zipName(name) && !sourceSite) return;
   if (!(maker ? snapshot.maker : snapshot.models)) return;
+  const meta = {
+    sourceSite: maker ? 'MakerWorld' : sourceSite,
+    sourceUrl: webURL(item.referrer)?.href || '',
+  };
   run(snapshot, 'download-' + item.id, async () => {
     if (entry && current(entry.snapshot)) {
       const blob = await entry.done;
       forget(item.url, entry);
-      if (blob) return saveModel(snapshot, blob, name, maker);
+      if (blob) return saveModel(snapshot, blob, name, maker, meta);
     }
     if (!url) throw new Error('Die Website erzeugt die Datei lokal.');
-    await retrieve(snapshot, url, name, maker);
+    await retrieve(snapshot, url, name, maker, meta);
   });
 });
 

@@ -319,3 +319,31 @@ export const IconImport = (p: IconProps) =>
     </>,
     p,
   );
+
+export const IconFolder = (p: IconProps) =>
+  svg(
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,
+    p,
+  );
+
+/** BambuGarden-Logo: 3D-Druck-Düse über Bambushalm mit Blättern und Druckbett. */
+export const IconBrand = ({ size = 26, className }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+    <defs>
+      <linearGradient id="bg-brand-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stopColor="#00c44b" />
+        <stop offset="100%" stopColor="#008934" />
+      </linearGradient>
+    </defs>
+    <rect width="64" height="64" rx="15" fill="url(#bg-brand-grad)" />
+    <path d="M25 8h14v5l-4.5 5h-5L25 13V8z" fill="#ffffff" opacity="0.95" />
+    <rect x="23" y="7" width="18" height="3" rx="1.5" fill="#c8ffd9" />
+    <rect x="28.5" y="21" width="7" height="12" rx="2" fill="#ffffff" />
+    <rect x="28.5" y="36" width="7" height="12" rx="2" fill="#ffffff" />
+    <rect x="26.5" y="33" width="11" height="2.6" rx="1.3" fill="#c8ffd9" />
+    <path d="M36 31c6.5-5 13-5.5 16-3.5-2 4.5-7 8-14.5 7.5" fill="#c8ffd9" />
+    <path d="M28 38c-6.5-4-12.5-3.5-15.5-1.5 2 4.5 7 7 14 6" fill="#c8ffd9" />
+    <path d="M14 50.5h36" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" />
+    <path d="M19 55.5h26" stroke="#c8ffd9" strokeWidth="2.6" strokeLinecap="round" opacity="0.9" />
+  </svg>
+);

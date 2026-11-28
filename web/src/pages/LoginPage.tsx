@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { IconBrand } from '../components/Icons';
 import { VersionLine } from '../components/VersionBadge';
 import { useAuth } from '../lib/auth';
 
@@ -41,12 +42,7 @@ export default function LoginPage() {
     <div className="auth-screen">
       <form className="auth-card" onSubmit={submit}>
         <div className="auth-brand">
-          <div className="brand-mark" style={{ width: 42, height: 42, borderRadius: 11 }}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round">
-              <path d="M12 3l9 5v8l-9 5-9-5V8z" />
-              <path d="M3 8l9 5 9-5M12 13v10" />
-            </svg>
-          </div>
+          <IconBrand size={44} />
           <div>
             <div style={{ fontSize: 19, fontWeight: 650, textAlign: 'center' }}>BambuGarden</div>
             <div className="faint" style={{ fontSize: 12.5, textAlign: 'center' }}>
