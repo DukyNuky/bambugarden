@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AmsStrip } from '../components/Ams';
+import { AmsStrip, Spool } from '../components/Ams';
+import { BAMBU_MODELS, BambuPrinterVisual, detectBambuModel } from '../components/BambuPrinterVisual';
 import {
   IconBulb,
   IconFan,
@@ -20,6 +21,7 @@ import Modal from '../components/Modal';
 import ProgressRing from '../components/ProgressRing';
 import { api, type Printer, type PrinterStatus, type PrintRecord } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { colorName } from '../lib/colors';
 import {
   formatDateTime,
   formatDuration,
@@ -31,6 +33,25 @@ import {
 } from '../lib/format';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
+
+const SPEED_LEVELS = [
+  { level: 1, label: 'Leise', pct: '50%' },
+  { level: 2, label: 'Standard', pct: '100%' },
+  { level: 3, label: 'Sport', pct: '124%' },
+  { level: 4, label: 'Ludicrous', pct: '166%' },
+] as const;
+
+function formatHumidity(level: number | null): string {
+  if (level === null) return '';
+  const labels: Record<number, string> = {
+    1: 'Sehr feucht',
+    2: 'Feucht',
+    3: 'Mittel',
+    4: 'Trocken',
+    5: 'Sehr trocken',
+  };
+  return labels[level] ? `Feuchte ${level}/5 (${labels[level]})` : `Feuchte ${level}`;
+}
 
 /** Obergrenzen nur für die Balkenlänge, wenn der Drucker kein Ziel meldet. */
 const TEMP_SCALE: Record<string, number> = { Düse: 300, Bett: 110, Kammer: 60 };
@@ -165,25 +186,54 @@ function PrinterCard({
     reload();
   }
 
+  async function changeModel(nextModel: string) {
+    try {
+      await api.patch(`/api/printers/${printer.id}`, { model: nextModel });
+      toast(`Modell auf Bambu Lab ${nextModel} umgestellt`);
+      reload();
+    } catch (err) {
+      setCommandError((err as Error).message);
+    }
+  }
+
   return (
     <div className={`printer-card state-${(online && stateClass(state)) || 'offline'}${running ? ' is-running' : ''}`}>
       <div className="printer-head">
-        <div className={`printer-mark${running ? ' live' : ''}`}>
-          <IconPrinter size={19} />
+        <div className={`printer-visual-thumb${running ? ' live' : ''}`}>
+          <BambuPrinterVisual model={printer.model} status={status} size={58} />
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="row" style={{ gap: 9 }}>
+          <div className="row row-wrap" style={{ gap: 9 }}>
             <strong style={{ fontSize: 15 }}>{printer.name}</strong>
             <span className={`state-pill ${(online && stateClass(state)) || 'offline'}`}>
               <span className={`status-dot ${online ? stateClass(state) : ''}`} />
               {online ? stateLabel(state) : 'Offline'}
             </span>
           </div>
-          <div className="faint" style={{ fontSize: 11.5 }}>
-            {printer.model} · {printer.mode === 'lan' ? `LAN ${printer.host ?? ''}` : 'Cloud'}
-            {status?.updatedAt && ` · Stand ${relativeTime(status.updatedAt)}`}
-            {status?.wifiSignal && ` · WLAN ${status.wifiSignal}`}
+          <div className="faint row row-wrap" style={{ fontSize: 11.5, gap: 6, marginTop: 2 }}>
+            {user?.role === 'admin' ? (
+              <select
+                className="printer-model-select"
+                value={BAMBU_MODELS.some((m) => m.value === printer.model) ? printer.model : ''}
+                onChange={(e) => e.target.value && changeModel(e.target.value)}
+                title="Bambu-Lab-Modell wählen"
+              >
+                {!BAMBU_MODELS.some((m) => m.value === printer.model) && (
+                  <option value="">{printer.model}</option>
+                )}
+                {BAMBU_MODELS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.value}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{printer.model}</span>
+            )}
+            <span>· {printer.mode === 'lan' ? `LAN ${printer.host ?? ''}` : 'Cloud'}</span>
+            {status?.updatedAt && <span>· Stand {relativeTime(status.updatedAt)}</span>}
+            {status?.wifiSignal && <span>· WLAN {status.wifiSignal}</span>}
           </div>
         </div>
 
@@ -235,15 +285,24 @@ function PrinterCard({
         )}
         {commandError && <div className="alert alert-error" style={{ margin: 0 }}>{commandError}</div>}
 
+        {online && status && status.errorCode > 0 && (
+          <div className="alert alert-error" style={{ margin: 0 }}>
+            Drucker meldet Fehlercode <span className="mono">0x{status.errorCode.toString(16).toUpperCase()}</span> — bitte am Drucker oder in Bambu Studio prüfen.
+          </div>
+        )}
+
         {running && status && (
           <div className="printer-hero">
-            <ProgressRing
-              value={status.progress}
-              size={132}
-              stroke={11}
-              tone={tone}
-              sub={state === 'PAUSE' ? 'pausiert' : 'fertig'}
-            />
+            <div className="printer-hero-visuals">
+              <BambuPrinterVisual model={printer.model} status={status} size={116} />
+              <ProgressRing
+                value={status.progress}
+                size={112}
+                stroke={10}
+                tone={tone}
+                sub={state === 'PAUSE' ? 'pausiert' : 'fertig'}
+              />
+            </div>
 
             <div className="printer-hero-info">
               <div className="printer-hero-task" title={status.taskName || status.gcodeFile}>
@@ -265,6 +324,28 @@ function PrinterCard({
                   className={`layer-bar-fill${state === 'RUNNING' ? ' animated' : ''}`}
                   style={{ width: `${Math.max(layerFraction, status.progress / 100) * 100}%` }}
                 />
+              </div>
+
+              <div className="speed-pills" role="group" aria-label="Druckgeschwindigkeit">
+                {SPEED_LEVELS.map((s) => {
+                  const active = status.speedLevel === s.level;
+                  return user?.role === 'admin' ? (
+                    <button
+                      key={s.level}
+                      type="button"
+                      className={`speed-pill${active ? ' active' : ''}`}
+                      disabled={busy !== ''}
+                      onClick={() => send(`speed_${s.level}`)}
+                      title={`${s.label} (${s.pct})`}
+                    >
+                      {s.label}
+                    </button>
+                  ) : (
+                    <span key={s.level} className={`speed-pill${active ? ' active' : ''}`}>
+                      {s.label}
+                    </span>
+                  );
+                })}
               </div>
 
               {user?.role === 'admin' && (
@@ -296,6 +377,7 @@ function PrinterCard({
 
         {online && !running && (
           <div className="printer-idle">
+            <BambuPrinterVisual model={printer.model} status={status} size={96} />
             <div>
               <div style={{ fontWeight: 600 }}>
                 {state === 'FINISH' ? 'Druck fertig — Platte ist frei zu räumen' : 'Bereit für den nächsten Auftrag'}
@@ -321,15 +403,42 @@ function PrinterCard({
           </div>
         )}
 
-        {status && status.ams.length > 0 && (
-          <div className="ams-block">
+        {status && (status.amsUnits?.length ? status.amsUnits : status.ams.length > 0 ? [{ id: '0', humidity: null, temp: null, trays: status.ams }] : []).map((unit, idx, arr) => (
+          <div className="ams-block" key={unit.id}>
             <div className="ams-block-head">
-              <span className="stat-label">AMS · Filament</span>
+              <span className="stat-label">{arr.length > 1 ? `AMS ${idx + 1} · Filament` : 'AMS · Filament'}</span>
               <span className="faint" style={{ fontSize: 11.5 }}>
-                {status.ams.filter((t) => t.type && t.type !== 'leer').length} von {status.ams.length} Fächern belegt
+                {unit.trays.filter((t) => t.type && t.type !== 'leer').length} von {unit.trays.length} Fächern belegt
+                {unit.humidity !== null && ` · ${formatHumidity(unit.humidity)}`}
+                {unit.temp !== null && unit.temp > 0 && ` · ${Math.round(unit.temp)}°C`}
               </span>
             </div>
-            <AmsStrip trays={status.ams} />
+            <AmsStrip trays={unit.trays} />
+          </div>
+        ))}
+
+        {status?.externalSpool && (
+          <div className="ams-block">
+            <div className="ams-block-head">
+              <span className="stat-label">Externe Spule</span>
+              {status.externalSpool.active && <span className="ams-active-tag">aktiv</span>}
+            </div>
+            <div className="row" style={{ gap: 10 }}>
+              <Spool
+                tray={{
+                  id: 'ext',
+                  type: status.externalSpool.type,
+                  color: status.externalSpool.color,
+                  remain: -1,
+                  active: status.externalSpool.active,
+                }}
+                size={38}
+              />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{status.externalSpool.type}</div>
+                <div className="faint" style={{ fontSize: 11.5 }}>{colorName(status.externalSpool.color)}</div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -480,8 +589,14 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
               <input id="pr-name" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="field">
-              <label htmlFor="pr-model">Modell</label>
-              <input id="pr-model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="P1P" />
+              <label htmlFor="pr-model">Bambu-Lab-Modell</label>
+              <select id="pr-model" value={model} onChange={(e) => setModel(e.target.value)}>
+                {BAMBU_MODELS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -498,7 +613,18 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
           <div className="field">
             <label htmlFor="pr-serial">Seriennummer</label>
-            <input id="pr-serial" value={serial} onChange={(e) => setSerial(e.target.value.trim())} placeholder="01P00A000000000" className="mono" />
+            <input
+              id="pr-serial"
+              value={serial}
+              onChange={(e) => {
+                const next = e.target.value.trim();
+                setSerial(next);
+                const detected = detectBambuModel(next);
+                if (detected) setModel(detected);
+              }}
+              placeholder="01P00A000000000"
+              className="mono"
+            />
           </div>
         </>
       ) : (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AmsStrip } from '../components/Ams';
+import { BambuPrinterVisual } from '../components/BambuPrinterVisual';
 import FactTile from '../components/FactTile';
 import {
   IconClock,
@@ -58,7 +59,7 @@ function LiveTile({ printer, status }: { printer: Printer; status?: PrinterStatu
               <span className="progress-ring-unit">%</span>
             </>
           ) : (
-            <IconPrinter size={24} className={online ? '' : 'faint'} />
+            <BambuPrinterVisual model={printer.model} status={status} size={54} />
           )
         }
       />

@@ -218,7 +218,18 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
     adminOnly.post<{ Params: { id: string }; Body: { command?: string } }>(
       '/api/printers/:id/command',
       async (request, reply) => {
-        const allowed = ['pause', 'resume', 'stop', 'light_on', 'light_off', 'refresh'] as const;
+        const allowed = [
+          'pause',
+          'resume',
+          'stop',
+          'light_on',
+          'light_off',
+          'refresh',
+          'speed_1',
+          'speed_2',
+          'speed_3',
+          'speed_4',
+        ] as const;
         const command = request.body?.command as (typeof allowed)[number] | undefined;
         if (!command || !allowed.includes(command)) {
           return reply.code(400).send({ error: 'Unbekannter Befehl' });

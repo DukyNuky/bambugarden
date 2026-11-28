@@ -2632,3 +2632,103 @@ label {
     padding: 10px 8px;
   }
 }
+
+
+/* ---------- Bambu-Lab Live-Drucker-Grafik & Steuerung ---------- */
+
+.bambu-visual {
+  display: block;
+  flex-shrink: 0;
+  transition: opacity 0.2s;
+}
+
+.bambu-visual.is-offline {
+  opacity: 0.52;
+  filter: saturate(0.4);
+}
+
+.bambu-head-anim {
+  animation: bambu-head-slide 2.8s ease-in-out infinite;
+}
+
+@keyframes bambu-head-slide {
+  0%, 100% {
+    transform: translateX(-11px);
+  }
+  50% {
+    transform: translateX(11px);
+  }
+}
+
+.printer-visual-thumb {
+  width: 58px;
+  height: 58px;
+  border-radius: 11px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.printer-visual-thumb.live {
+  border-color: rgba(0, 174, 66, 0.45);
+  box-shadow: 0 0 0 2px rgba(0, 174, 66, 0.12);
+}
+
+.printer-model-select {
+  width: auto;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.printer-hero-visuals {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.printer-idle {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.speed-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.speed-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s;
+}
+
+.speed-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.speed-pill.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}

@@ -152,6 +152,19 @@ export type AmsTray = {
   active: boolean;
 };
 
+export type AmsUnit = {
+  id: string;
+  humidity: number | null;
+  temp: number | null;
+  trays: AmsTray[];
+};
+
+export type ExternalSpool = {
+  type: string;
+  color: string;
+  active: boolean;
+};
+
 export type PrinterStatus = {
   online: boolean;
   state: string;
@@ -172,6 +185,8 @@ export type PrinterStatus = {
   wifiSignal: string;
   errorCode: number;
   ams: AmsTray[];
+  amsUnits?: AmsUnit[];
+  externalSpool?: ExternalSpool | null;
   updatedAt: string;
 };
 

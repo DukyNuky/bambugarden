@@ -28,6 +28,11 @@ export type BambuPrintReport = {
     }[];
     tray_now?: string;
   };
+  vt_tray?: {
+    tray_type?: string;
+    tray_color?: string;
+    remain?: number;
+  };
 };
 
 export type AmsTray = {
@@ -35,6 +40,19 @@ export type AmsTray = {
   type: string;
   color: string;
   remain: number;
+  active: boolean;
+};
+
+export type AmsUnit = {
+  id: string;
+  humidity: number | null;
+  temp: number | null;
+  trays: AmsTray[];
+};
+
+export type ExternalSpool = {
+  type: string;
+  color: string;
   active: boolean;
 };
 
@@ -61,6 +79,8 @@ export type PrinterStatus = {
   wifiSignal: string;
   errorCode: number;
   ams: AmsTray[];
+  amsUnits?: AmsUnit[];
+  externalSpool?: ExternalSpool | null;
   updatedAt: string;
 };
 
@@ -86,6 +106,8 @@ export function emptyStatus(): PrinterStatus {
     wifiSignal: '',
     errorCode: 0,
     ams: [],
+    amsUnits: [],
+    externalSpool: null,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -121,17 +143,48 @@ export function mergeReport(previous: PrinterStatus, report: BambuPrintReport): 
   const chamberLight = report.lights_report?.find((l) => l.node === 'chamber_light');
   if (chamberLight) next.lightOn = chamberLight.mode === 'on';
 
+  const activeTrayRaw = report.ams?.tray_now;
+  const activeTrayNum = activeTrayRaw !== undefined ? Number(activeTrayRaw) : NaN;
+
   if (report.ams?.ams) {
-    const activeTray = report.ams.tray_now;
-    next.ams = report.ams.ams.flatMap((unit) =>
-      (unit.tray ?? []).map((tray) => ({
-        id: `${unit.id ?? '0'}-${tray.id ?? '0'}`,
-        type: tray.tray_type || 'leer',
-        color: tray.tray_color ? `#${tray.tray_color.slice(0, 6)}` : '#3a3a3d',
-        remain: tray.remain ?? -1,
-        active: tray.id !== undefined && tray.id === activeTray,
-      })),
-    );
+    next.amsUnits = report.ams.ams.map((unit) => {
+      const unitIndex = Number(unit.id ?? '0');
+      const hum = unit.humidity !== undefined ? Number(unit.humidity) : NaN;
+      const tmp = unit.temp !== undefined ? Number(unit.temp) : NaN;
+      const trays: AmsTray[] = (unit.tray ?? []).map((tray) => {
+        const trayIndex = Number(tray.id ?? '0');
+        const globalIndex = Number.isFinite(unitIndex) && Number.isFinite(trayIndex) ? unitIndex * 4 + trayIndex : -1;
+        return {
+          id: `${unit.id ?? '0'}-${tray.id ?? '0'}`,
+          type: tray.tray_type || 'leer',
+          color: tray.tray_color ? `#${tray.tray_color.slice(0, 6)}` : '#3a3a3d',
+          remain: tray.remain ?? -1,
+          active: Number.isFinite(activeTrayNum) && globalIndex >= 0 && activeTrayNum === globalIndex,
+        };
+      });
+      return {
+        id: String(unit.id ?? '0'),
+        humidity: Number.isFinite(hum) ? hum : null,
+        temp: Number.isFinite(tmp) ? tmp : null,
+        trays,
+      };
+    });
+    next.ams = next.amsUnits.flatMap((u) => u.trays);
+  }
+
+  if (report.vt_tray) {
+    const t = report.vt_tray.tray_type?.trim() || '';
+    if (t) {
+      next.externalSpool = {
+        type: t,
+        color: report.vt_tray.tray_color ? `#${report.vt_tray.tray_color.slice(0, 6)}` : '#71717a',
+        active: activeTrayNum === 254,
+      };
+    } else {
+      next.externalSpool = null;
+    }
+  } else if (Number.isFinite(activeTrayNum) && next.externalSpool) {
+    next.externalSpool = { ...next.externalSpool, active: activeTrayNum === 254 };
   }
 
   return next;

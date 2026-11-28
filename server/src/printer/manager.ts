@@ -332,13 +332,37 @@ class PrinterManager extends EventEmitter {
   }
 
   /** Steuerbefehle an den Drucker. Gibt false zurück, wenn keine Verbindung besteht. */
-  command(printerId: number, command: 'pause' | 'resume' | 'stop' | 'light_on' | 'light_off' | 'refresh'): boolean {
+  command(
+    printerId: number,
+    command:
+      | 'pause'
+      | 'resume'
+      | 'stop'
+      | 'light_on'
+      | 'light_off'
+      | 'refresh'
+      | 'speed_1'
+      | 'speed_2'
+      | 'speed_3'
+      | 'speed_4',
+  ): boolean {
     const conn = this.connections.get(printerId);
     if (!conn) return false;
     const sequenceId = this.nextSequence(conn);
 
     if (command === 'refresh') {
       return this.publish(conn, { pushing: { sequence_id: sequenceId, command: 'pushall' } });
+    }
+
+    if (command.startsWith('speed_')) {
+      const level = command.slice(6);
+      return this.publish(conn, {
+        print: {
+          sequence_id: sequenceId,
+          command: 'print_speed',
+          param: level,
+        },
+      });
     }
 
     if (command === 'light_on' || command === 'light_off') {
