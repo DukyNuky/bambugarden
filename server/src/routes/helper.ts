@@ -71,6 +71,10 @@ export async function helperRoutes(app: FastifyInstance): Promise<void> {
    */
   app.get<{ Querystring: { t?: string } }>('/api/helper/install.sh', async (request, reply) => {
     if (!tokenMatches(request.query.t) && !currentUser(request)) {
+      reply.header('Cache-Control', 'no-store').header('Vary', 'Accept');
+      if (request.headers.accept?.includes('text/html')) {
+        return reply.header('Referrer-Policy', 'no-referrer').redirect('/einstellungen/helfer');
+      }
       return reply.code(403).send({ error: 'Installationslink ungültig — in BambuGarden neu holen' });
     }
 

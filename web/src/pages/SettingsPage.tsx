@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import HelperInstall from '../components/HelperInstall';
 import { IconCheck, IconRefresh } from '../components/Icons';
 import { VersionPanel } from '../components/VersionBadge';
@@ -8,10 +9,6 @@ import { getOpenMode, setOpenMode, type OpenMode } from '../lib/bambu';
 import { initials } from '../lib/format';
 import { helperMeta, probeHelper, useHelper, type HelperMeta } from '../lib/helper';
 
-/**
- * Zustand des Bambu-Studio-Helfers. Läuft er, gibt es hier nichts zu
- * installieren — dann steht nur da, was gerade gefunden wurde.
- */
 function HelperPanel() {
   const helper = useHelper();
   const [meta, setMeta] = useState<HelperMeta | null>(null);
@@ -60,6 +57,8 @@ function HelperPanel() {
               </span>
             )}
           </div>
+
+          <Link className="btn" to="/einstellungen/helfer">Helfer neu koppeln</Link>
 
           {outdated && (
             <div className="alert alert-info" style={{ marginTop: 12, marginBottom: 0 }}>

@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import HelperInstall from './components/HelperInstall';
 import Layout from './components/Layout';
 import { useAuth } from './lib/auth';
 import AdminPage from './pages/AdminPage';
@@ -33,6 +34,12 @@ export default function App() {
         <Route path="/wunschliste" element={<WishlistPage />} />
         <Route path="/drucker" element={<PrintersPage />} />
         <Route path="/statistik" element={<StatsPage />} />
+        <Route path="/einstellungen/helfer" element={
+          <section className="panel">
+            <h1>Bambu-Studio-Helfer koppeln</h1>
+            <HelperInstall />
+          </section>
+        } />
         <Route path="/einstellungen" element={<SettingsPage />} />
         {user.role === 'admin' && <Route path="/verwaltung" element={<AdminPage />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
