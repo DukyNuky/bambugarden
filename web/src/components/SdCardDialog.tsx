@@ -132,7 +132,7 @@ export default function SdCardDialog({
                 id="sd-host"
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
-                placeholder="192.168.0.17"
+                placeholder="192.168.1.42"
                 className="mono"
                 required
               />
