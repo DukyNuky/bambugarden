@@ -148,9 +148,11 @@ function Sidebar() {
         <div className="nav-label">Bibliothek</div>
         <NavLink
           to="/bibliothek"
-          className={`nav-item${location.pathname === '/bibliothek' && !activeCollectionId ? ' active' : ''}${
-            dropTarget === 'library' ? ' drop-target' : ''
-          }`}
+          className={() =>
+            `nav-item${location.pathname === '/bibliothek' && !activeCollectionId ? ' active' : ''}${
+              dropTarget === 'library' ? ' drop-target' : ''
+            }`
+          }
           onDragOver={(e) => {
             allowDrop(e);
             if (dropTarget !== 'library') setDropTarget('library');
@@ -205,9 +207,11 @@ function Sidebar() {
             <NavLink
               key={col.id}
               to={`/bibliothek?sammlung=${col.id}`}
-              className={`nav-item collection-item${activeCollectionId === col.id ? ' active' : ''}${
-                dropTarget === col.id ? ' drop-target' : ''
-              }`}
+              className={() =>
+                `nav-item collection-item${activeCollectionId === col.id ? ' active' : ''}${
+                  dropTarget === col.id ? ' drop-target' : ''
+                }`
+              }
               onDragOver={(e) => {
                 allowDrop(e);
                 if (dropTarget !== col.id) setDropTarget(col.id);
