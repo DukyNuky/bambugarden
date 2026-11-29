@@ -25,8 +25,8 @@
 ### Bambu-Lab-Drucker Live-Ansicht, AMS & Steuerung
 ![BambuGarden Drucker-Ansicht](docs/screenshots/printers.png)
 
-### Modell-Detailseite mit 1-Klick-Start in Bambu Studio
-![BambuGarden Modellseite](docs/screenshots/model.png)
+### Interaktive 3D-Vorschau & 1-Klick-Start in Bambu Studio
+![BambuGarden 3D-Vorschau](docs/screenshots/model.png)
 
 ---
 
