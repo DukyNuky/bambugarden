@@ -164,6 +164,14 @@ function ModelCard({
               {model.print_ready}
             </span>
           )}
+          {model.print_count > 0 && (
+            <span
+              className="printed-badge"
+              title={`Bereits ${model.print_count}× erfolgreich gedruckt`}
+            >
+              ✓ {model.print_count}× gedruckt
+            </span>
+          )}
           <span className="spacer" />
           <span>{relativeTime(model.updated_at)}</span>
         </div>

@@ -1,6 +1,7 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createGunzip } from 'node:zlib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
@@ -52,14 +53,16 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
             ? 'text/x.gcode'
             : 'application/octet-stream';
 
+      const isGzip = file.filename.endsWith('.gz');
       reply
         .header('Content-Type', mime)
-        .header('Content-Length', String(file.size))
         .header(
           'Content-Disposition',
           `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
         );
-      return reply.send(createReadStream(join(config.filesDir, file.filename)));
+      if (!isGzip) reply.header('Content-Length', String(file.size));
+      const stream = createReadStream(join(config.filesDir, file.filename));
+      return reply.send(isGzip ? stream.pipe(createGunzip()) : stream);
     },
   );
 
@@ -153,8 +156,10 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
       );
       const prints = db
         .prepare(
-          `SELECT p.*, pr.name AS printer_name FROM prints p
+          `SELECT p.*, pr.name AS printer_name, f.orig_name AS file_name
+             FROM prints p
              LEFT JOIN printers pr ON pr.id = p.printer_id
+             LEFT JOIN files f ON f.id = p.file_id
             WHERE p.model_id = ? ORDER BY p.started_at DESC LIMIT 20`,
         )
         .all(id);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AmsStrip, Spool } from '../components/Ams';
 import { BAMBU_MODELS, BambuPrinterVisual, detectBambuModel } from '../components/BambuPrinterVisual';
 import {
@@ -6,12 +7,14 @@ import {
   IconFan,
   IconFile,
   IconFlame,
+  IconFolder,
   IconLayers,
   IconPause,
   IconPlay,
   IconPlus,
   IconPrinter,
   IconRefresh,
+  IconSlice,
   IconSpool,
   IconStop,
   IconTrash,
@@ -19,8 +22,10 @@ import {
 import { CloudLoginForm, useCloudLogin } from '../components/CloudLogin';
 import Modal from '../components/Modal';
 import ProgressRing from '../components/ProgressRing';
-import { api, type Printer, type PrinterStatus, type PrintRecord } from '../lib/api';
+import SdCardDialog from '../components/SdCardDialog';
+import { api, type ModelSummary, type Printer, type PrinterStatus, type PrintRecord } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { openPrintFile } from '../lib/bambu';
 import { colorName } from '../lib/colors';
 import {
   formatDateTime,
@@ -122,6 +127,7 @@ function PrinterCard({
   error,
   lastPrint,
   onReauth,
+  onOpenSd,
   onSynced,
 }: {
   printer: Printer;
@@ -129,6 +135,7 @@ function PrinterCard({
   error?: string | null;
   lastPrint?: PrintRecord;
   onReauth: (printer: Printer) => void;
+  onOpenSd: (printer: Printer) => void;
   onSynced: () => void;
 }) {
   const { user } = useAuth();
@@ -237,39 +244,49 @@ function PrinterCard({
           </div>
         </div>
 
-        {user?.role === 'admin' && (
-          <div className="row" style={{ gap: 6 }}>
-            {printer.mode === 'cloud' && (
+        <div className="row" style={{ gap: 6 }}>
+          <button
+            className="btn btn-sm"
+            onClick={() => onOpenSd(printer)}
+            title="SD-Karte des Druckers öffnen (.3mf & .gcode sichern)"
+          >
+            <IconFolder size={14} />
+            SD-Karte
+          </button>
+          {user?.role === 'admin' && (
+            <>
+              {printer.mode === 'cloud' && (
+                <button
+                  className="btn btn-ghost btn-icon"
+                  onClick={syncTasks}
+                  disabled={busy !== ''}
+                  title="Filamentverbrauch aus der Bambu-Cloud nachtragen"
+                >
+                  <IconSpool size={15} className={busy === 'sync' ? 'spin' : ''} />
+                </button>
+              )}
               <button
                 className="btn btn-ghost btn-icon"
-                onClick={syncTasks}
-                disabled={busy !== ''}
-                title="Filamentverbrauch aus der Bambu-Cloud nachtragen"
+                onClick={() => send('refresh')}
+                disabled={!online || busy !== ''}
+                title="Status neu abfragen"
               >
-                <IconSpool size={15} className={busy === 'sync' ? 'spin' : ''} />
+                <IconRefresh size={15} className={busy === 'refresh' ? 'spin' : ''} />
               </button>
-            )}
-            <button
-              className="btn btn-ghost btn-icon"
-              onClick={() => send('refresh')}
-              disabled={!online || busy !== ''}
-              title="Status neu abfragen"
-            >
-              <IconRefresh size={15} className={busy === 'refresh' ? 'spin' : ''} />
-            </button>
-            <button
-              className={`btn btn-ghost btn-icon${status?.lightOn ? ' light-on' : ''}`}
-              onClick={() => send(status?.lightOn ? 'light_off' : 'light_on')}
-              disabled={!online || busy !== ''}
-              title="Kammerlicht schalten"
-            >
-              <IconBulb size={15} />
-            </button>
-            <button className="btn btn-ghost btn-icon" onClick={remove} title="Drucker entfernen">
-              <IconTrash size={15} />
-            </button>
-          </div>
-        )}
+              <button
+                className={`btn btn-ghost btn-icon${status?.lightOn ? ' light-on' : ''}`}
+                onClick={() => send(status?.lightOn ? 'light_off' : 'light_on')}
+                disabled={!online || busy !== ''}
+                title="Kammerlicht schalten"
+              >
+                <IconBulb size={15} />
+              </button>
+              <button className="btn btn-ghost btn-icon" onClick={remove} title="Drucker entfernen">
+                <IconTrash size={15} />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="printer-body">
@@ -684,11 +701,79 @@ function AddPrinterDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   );
 }
 
+/** Ordnet einen Druck aus der Historie manuell einem Modell in der Bibliothek zu. */
+function LinkPrintDialog({
+  print,
+  onClose,
+  onLinked,
+}: {
+  print: PrintRecord;
+  onClose: () => void;
+  onLinked: () => void;
+}) {
+  const [models, setModels] = useState<ModelSummary[]>([]);
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api
+      .get<{ models: ModelSummary[] }>('/api/models')
+      .then((d) => setModels(d.models))
+      .catch(() => undefined);
+  }, []);
+
+  const filtered = models.filter(
+    (m) => !search.trim() || m.title.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  async function pick(modelId: number) {
+    setBusy(true);
+    try {
+      await api.patch(`/api/prints/${print.id}`, { modelId });
+      onLinked();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`Mit Modell verknüpfen — ${print.task_name}`} onClose={onClose}>
+      <div className="field">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Modell in der Bibliothek suchen …"
+          autoFocus
+        />
+      </div>
+      <div className="sd-file-list" style={{ maxHeight: 320 }}>
+        {filtered.map((m) => (
+          <div className="file-row" key={m.id}>
+            <div className="file-row-main">
+              <div className="file-name">{m.title}</div>
+              <div className="file-sub">
+                {m.file_count} Datei{m.file_count === 1 ? '' : 'en'}
+              </div>
+            </div>
+            <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => pick(m.id)}>
+              Zuordnen
+            </button>
+          </div>
+        ))}
+        {filtered.length === 0 && <div className="empty">Kein passendes Modell gefunden.</div>}
+      </div>
+    </Modal>
+  );
+}
+
 export default function PrintersPage() {
   const { user } = useAuth();
   const { printers, statuses, errors, reload } = useLive();
+  const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [reauth, setReauth] = useState<Printer | null>(null);
+  const [sdModal, setSdModal] = useState<{ printer: Printer; print?: PrintRecord | null } | null>(null);
+  const [linkingPrint, setLinkingPrint] = useState<PrintRecord | null>(null);
   const [prints, setPrints] = useState<PrintRecord[]>([]);
   const [printsKey, setPrintsKey] = useState(0);
 
@@ -741,6 +826,7 @@ export default function PrintersPage() {
               error={errors[printer.id] ?? printer.lastError}
               lastPrint={prints.find((p) => p.printer_id === printer.id && p.status !== 'running')}
               onReauth={setReauth}
+              onOpenSd={(p) => setSdModal({ printer: p })}
               onSynced={() => setPrintsKey((key) => key + 1)}
             />
           ))}
@@ -762,45 +848,118 @@ export default function PrintersPage() {
                   <th>Dauer</th>
                   <th>Filament</th>
                   <th>Status</th>
+                  <th>Aktion</th>
                 </tr>
               </thead>
               <tbody>
-                {prints.map((print) => (
-                  <tr key={print.id}>
-                    <td>
-                      <div className="row" style={{ gap: 10 }}>
-                        {print.model_thumb ? (
-                          <img className="print-thumb" src={`/api/thumbs/${print.model_thumb}`} alt="" loading="lazy" />
-                        ) : (
-                          <div className="print-thumb placeholder">
-                            <IconFile size={13} className="faint" />
+                {prints.map((print) => {
+                  const printPrinter = printers.find((p) => p.id === print.printer_id) ?? printers[0];
+                  return (
+                    <tr key={print.id}>
+                      <td>
+                        <div className="row" style={{ gap: 10 }}>
+                          {print.model_thumb ? (
+                            <img className="print-thumb" src={`/api/thumbs/${print.model_thumb}`} alt="" loading="lazy" />
+                          ) : (
+                            <div className="print-thumb placeholder">
+                              <IconFile size={13} className="faint" />
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            {print.model_id ? (
+                              <Link
+                                to={`/model/${print.model_id}`}
+                                style={{
+                                  display: 'block',
+                                  maxWidth: 300,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  color: 'var(--accent)',
+                                  fontWeight: 500,
+                                }}
+                              >
+                                {print.model_title ?? print.task_name}
+                              </Link>
+                            ) : (
+                              <span
+                                style={{
+                                  display: 'block',
+                                  maxWidth: 300,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {print.task_name}
+                              </span>
+                            )}
+                            {print.file_name && (
+                              <div className="faint" style={{ fontSize: 11, maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                Platte: {print.file_name}
+                              </div>
+                            )}
                           </div>
-                        )}
-                        <span style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {print.model_title ?? print.task_name}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="muted">{print.printer_name ?? '–'}</td>
-                    <td className="muted">{formatDateTime(print.started_at)}</td>
-                    <td className="muted">{formatDuration(print.duration_s)}</td>
-                    <td
-                      className="muted"
-                      title={print.weight_g !== null ? 'aus der Bambu-Cloud' : 'aus den Slicer-Daten der Bibliotheksdatei'}
-                    >
-                      {print.filament_g !== null ? `${Math.round(print.filament_g)} g` : '–'}
-                    </td>
-                    <td>
-                      <span
-                        className={`status-pill status-${
-                          print.status === 'finished' ? 'printed' : print.status === 'failed' ? 'rejected' : 'planned'
-                        }`}
+                        </div>
+                      </td>
+                      <td className="muted">{print.printer_name ?? '–'}</td>
+                      <td className="muted">{formatDateTime(print.started_at)}</td>
+                      <td className="muted">{formatDuration(print.duration_s)}</td>
+                      <td
+                        className="muted"
+                        title={print.weight_g !== null ? 'aus der Bambu-Cloud' : 'aus den Slicer-Daten der Bibliotheksdatei'}
                       >
-                        {print.status === 'finished' ? 'Fertig' : print.status === 'failed' ? 'Fehler' : 'Läuft'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                        {print.filament_g !== null ? `${Math.round(print.filament_g)} g` : '–'}
+                      </td>
+                      <td>
+                        <span
+                          className={`status-pill status-${
+                            print.status === 'finished' ? 'printed' : print.status === 'failed' ? 'rejected' : 'planned'
+                          }`}
+                        >
+                          {print.status === 'finished' ? 'Fertig' : print.status === 'failed' ? 'Fehler' : 'Läuft'}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          {print.file_id && (
+                            <button
+                              className="btn btn-sm btn-primary"
+                              onClick={async () => {
+                                const res = await openPrintFile(print.file_id!, print.file_name ?? print.task_name);
+                                if (res.kind === 'protocol') toast(`„${print.file_name ?? print.task_name}“ wird an Bambu Studio übergeben`);
+                                else if (res.kind === 'helper') toast(`„${print.file_name ?? print.task_name}“ wird in Bambu Studio geöffnet`);
+                              }}
+                              title="Genau diese Platte in Bambu Studio öffnen"
+                            >
+                              <IconSlice size={12} />
+                              Nochmal
+                            </button>
+                          )}
+                          {!print.model_id && (
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => setLinkingPrint(print)}
+                              title="Diesen Druck einem Modell aus der Bibliothek zuordnen"
+                            >
+                              Verknüpfen
+                            </button>
+                          )}
+                          {!print.file_id && printPrinter && (
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => setSdModal({ printer: printPrinter, print })}
+                              title="G-Code / 3MF von der Drucker-SD-Karte sichern"
+                            >
+                              <IconFolder size={12} />
+                              SD
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -824,6 +983,30 @@ export default function PrintersPage() {
           onDone={() => {
             setReauth(null);
             reload();
+          }}
+        />
+      )}
+
+      {sdModal && (
+        <SdCardDialog
+          printer={sdModal.printer}
+          linkToPrint={sdModal.print}
+          onClose={() => setSdModal(null)}
+          onUpdated={() => {
+            reload();
+            setPrintsKey((k) => k + 1);
+          }}
+        />
+      )}
+
+      {linkingPrint && (
+        <LinkPrintDialog
+          print={linkingPrint}
+          onClose={() => setLinkingPrint(null)}
+          onLinked={() => {
+            setLinkingPrint(null);
+            setPrintsKey((k) => k + 1);
+            toast('Druck mit Modell verknüpft', 'ok');
           }}
         />
       )}

@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { extname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { config } from '../config.js';
+
+const gzipAsync = promisify(gzip);
 
 export type StoredFile = {
   filename: string;
@@ -9,17 +13,26 @@ export type StoredFile = {
   sha256: string;
 };
 
-/** Legt einen Upload unter einem kollisionsfreien Namen im Volume ab. */
+/**
+ * Legt einen Upload unter einem kollisionsfreien Namen im Volume ab.
+ * Rohe .gcode-Dateien werden automatisch gzip-komprimiert (~80 % kleiner)
+ * und beim Download transparent wieder entpackt.
+ */
 export async function storeBuffer(buffer: Buffer, originalName: string): Promise<StoredFile> {
   const ext = extname(originalName).toLowerCase().slice(0, 12);
+  const sha256 = createHash('sha256').update(buffer).digest('hex');
+
+  if (ext === '.gcode') {
+    const compressed = await gzipAsync(buffer, { level: 6 });
+    const filename = `${randomUUID()}.gcode.gz`;
+    await fs.writeFile(join(config.filesDir, filename), compressed);
+    return { filename, size: compressed.length, sha256 };
+  }
+
   const filename = `${randomUUID()}${ext}`;
   await fs.writeFile(join(config.filesDir, filename), buffer);
 
-  return {
-    filename,
-    size: buffer.length,
-    sha256: createHash('sha256').update(buffer).digest('hex'),
-  };
+  return { filename, size: buffer.length, sha256 };
 }
 
 export async function storeThumbnail(buffer: Buffer, ext = '.png'): Promise<string> {

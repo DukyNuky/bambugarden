@@ -109,6 +109,13 @@ async function main(): Promise<void> {
   // Gebautes Frontend ausliefern; im Dev-Modus übernimmt das der Vite-Server.
   const webDir = process.env.WEB_DIR ?? findWebDir();
   if (webDir) {
+    // Signierte Firefox-Erweiterung mit x-xpinstall ausliefern, damit Firefox
+    // beim Klick direkt den Installationsdialog („Hinzufügen“) öffnet.
+    app.get('/bambugarden-firefox.xpi', async (_request, reply) => {
+      reply.type('application/x-xpinstall');
+      return reply.sendFile('bambugarden-firefox.xpi');
+    });
+
     await app.register(fastifyStatic, { root: webDir, index: ['index.html'] });
 
     // SPA-Fallback: alles, was keine API-Route ist, bekommt die index.html.

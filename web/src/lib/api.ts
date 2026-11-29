@@ -116,6 +116,9 @@ export type PrintRecord = {
   model_id: number | null;
   model_title: string | null;
   model_thumb: string | null;
+  file_id: number | null;
+  file_name?: string | null;
+  printer_has_sd?: number;
   status: 'running' | 'finished' | 'failed' | 'cancelled';
   started_at: string;
   finished_at: string | null;
@@ -125,6 +128,16 @@ export type PrintRecord = {
   weight_g: number | null;
   /** Gewicht wie in der Statistik: Cloud-Wert, sonst Slicer-Angabe der Datei. */
   filament_g: number | null;
+};
+
+export type SdFile = {
+  path: string;
+  name: string;
+  dir: string;
+  size: number;
+  date: string;
+  kind: '3mf' | 'gcode';
+  inLibrary: boolean;
 };
 
 export type WishItem = {
@@ -201,6 +214,7 @@ export type Printer = {
   cloud_email: string | null;
   enabled: boolean;
   has_credentials: boolean;
+  has_sd_access?: boolean;
   status: PrinterStatus | null;
   lastError: string | null;
 };

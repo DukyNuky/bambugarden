@@ -2732,3 +2732,27 @@ label {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+
+/* ---------- Gedruckt-Badge & SD-Karten-Dialog ---------- */
+
+.printed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.sd-file-list {
+  max-height: 420px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}

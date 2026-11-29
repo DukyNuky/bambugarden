@@ -433,21 +433,39 @@ export default function ModelPage() {
             <div className="panel">
               <div className="panel-title">
                 <h2>Druckhistorie</h2>
+                <span className="faint" style={{ fontSize: 12 }}>
+                  {prints.filter((p) => p.status === 'finished').length}× gedruckt
+                </span>
               </div>
-              {prints.map((print) => (
-                <div className="row" key={print.id} style={{ padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
-                  <IconClock size={14} className="faint" />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5 }}>{formatDateTime(print.started_at)}</div>
-                    <div className="faint" style={{ fontSize: 11.5 }}>
-                      {print.printer_name ?? 'Unbekannter Drucker'} · {formatDuration(print.duration_s)}
+              {prints.map((print) => {
+                const plate = print.file_id ? files.find((f) => f.id === print.file_id) : undefined;
+                return (
+                  <div className="row" key={print.id} style={{ padding: '7px 0', borderBottom: '1px solid var(--border)', gap: 8 }}>
+                    <IconClock size={14} className="faint" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5 }}>{formatDateTime(print.started_at)}</div>
+                      <div className="faint" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {print.printer_name ?? 'Unbekannter Drucker'} · {formatDuration(print.duration_s)}
+                        {print.file_name && ` · ${print.file_name}`}
+                      </div>
                     </div>
+                    {plate && (
+                      <button
+                        className="btn btn-sm"
+                        disabled={busyFile === plate.id}
+                        onClick={() => handleOpen(plate)}
+                        title={`Platte „${plate.orig_name}“ in Bambu Studio öffnen`}
+                      >
+                        <IconSlice size={12} />
+                        Platte
+                      </button>
+                    )}
+                    <span className={`status-pill status-${print.status === 'finished' ? 'printed' : print.status === 'failed' ? 'rejected' : 'planned'}`}>
+                      {print.status === 'finished' ? 'Fertig' : print.status === 'failed' ? 'Fehler' : 'Läuft'}
+                    </span>
                   </div>
-                  <span className={`status-pill status-${print.status === 'finished' ? 'printed' : print.status === 'failed' ? 'rejected' : 'planned'}`}>
-                    {print.status === 'finished' ? 'Fertig' : print.status === 'failed' ? 'Fehler' : 'Läuft'}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

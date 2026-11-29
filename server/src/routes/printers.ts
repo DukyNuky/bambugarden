@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
+import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireAdmin, requireUser } from '../lib/auth.js';
+import { archiveProfile, ingest } from '../lib/library.js';
 import {
   cloudDevices,
   cloudLogin,
@@ -9,6 +11,7 @@ import {
   resolveMqttUsername,
   type CloudRegion,
 } from '../printer/cloud.js';
+import { downloadPrinterSdFile, listPrinterSdFiles } from '../printer/ftps.js';
 import { printerManager, type PrinterRow } from '../printer/manager.js';
 import { syncPrinterTasks } from '../printer/taskSync.js';
 
@@ -25,6 +28,7 @@ function publicPrinter(row: PrinterRow) {
     cloud_email: row.cloud_email,
     enabled: Boolean(row.enabled),
     has_credentials: Boolean(row.mode === 'lan' ? row.access_code : row.cloud_token),
+    has_sd_access: Boolean(row.host?.trim() && row.access_code?.trim()),
     created_at: row.created_at,
   };
 }
@@ -86,6 +90,8 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
           // filament_g wie in der Statistik: erst das aus der Cloud nachgetragene
           // Gewicht, sonst die Slicer-Angabe der verknüpften Bibliotheksdatei.
           `SELECT p.*, pr.name AS printer_name, m.title AS model_title, m.thumb AS model_thumb,
+                  f.orig_name AS file_name,
+                  (pr.host IS NOT NULL AND pr.host != '' AND pr.access_code IS NOT NULL AND pr.access_code != '') AS printer_has_sd,
                   COALESCE(p.weight_g, json_extract(f.meta, '$.totalWeight')) AS filament_g
              FROM prints p
              LEFT JOIN printers pr ON pr.id = p.printer_id
@@ -95,6 +101,110 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
         )
         .all(limit);
       return { prints };
+    });
+
+    /** Druckhistorien-Eintrag manuell mit einem Modell aus der Bibliothek verknüpfen. */
+    secured.patch<{ Params: { id: string }; Body: { modelId?: number | null; fileId?: number | null } }>(
+      '/api/prints/:id',
+      async (request, reply) => {
+        const id = Number(request.params.id);
+        if (!db.prepare('SELECT 1 FROM prints WHERE id = ?').get(id)) {
+          return reply.code(404).send({ error: 'Druckeintrag nicht gefunden' });
+        }
+        const modelId = request.body?.modelId ? Number(request.body.modelId) : null;
+        let fileId = request.body?.fileId ? Number(request.body.fileId) : null;
+        if (modelId) {
+          if (!db.prepare('SELECT 1 FROM models WHERE id = ?').get(modelId)) {
+            return reply.code(404).send({ error: 'Modell nicht gefunden' });
+          }
+          if (!fileId) {
+            const first = db
+              .prepare(
+                `SELECT id FROM files WHERE model_id = ? AND kind IN ('3mf', 'gcode', 'stl')
+                  ORDER BY CASE kind WHEN '3mf' THEN 0 WHEN 'gcode' THEN 1 ELSE 2 END, id LIMIT 1`,
+              )
+              .get(modelId) as { id: number } | undefined;
+            fileId = first?.id ?? null;
+          }
+        }
+        db.prepare('UPDATE prints SET model_id = ?, file_id = ? WHERE id = ?').run(modelId, fileId, id);
+        return { ok: true, modelId, fileId };
+      },
+    );
+
+    /** Dateien auf der SD-Karte des Druckers per FTPS auflisten (funktioniert auch im Cloud-Modus). */
+    secured.get<{ Params: { id: string } }>('/api/printers/:id/sd-files', async (request, reply) => {
+      const row = db.prepare('SELECT * FROM printers WHERE id = ?').get(Number(request.params.id)) as
+        | PrinterRow
+        | undefined;
+      if (!row) return reply.code(404).send({ error: 'Drucker nicht gefunden' });
+      if (!row.host?.trim() || !row.access_code?.trim()) {
+        return reply.code(400).send({ error: 'Lokale IP und Access-Code für SD-Karten-Zugriff fehlen' });
+      }
+      try {
+        const files = await listPrinterSdFiles(row.host.trim(), row.access_code.trim());
+        const existingNames = new Set(
+          (db.prepare('SELECT LOWER(orig_name) AS n FROM files').all() as { n: string }[]).map((r) => r.n),
+        );
+        return {
+          files: files.map((f) => ({ ...f, inLibrary: existingNames.has(f.name.toLowerCase()) })),
+        };
+      } catch (err) {
+        return reply.code(502).send({ error: (err as Error).message });
+      }
+    });
+
+    /** Datei von der Drucker-SD-Karte herunterladen und (als .3mf oder gzip-.gcode) archivieren. */
+    secured.post<{
+      Params: { id: string };
+      Body: { path?: string; modelId?: number | null; printId?: number | null };
+    }>('/api/printers/:id/sd-import', async (request, reply) => {
+      const row = db.prepare('SELECT * FROM printers WHERE id = ?').get(Number(request.params.id)) as
+        | PrinterRow
+        | undefined;
+      if (!row) return reply.code(404).send({ error: 'Drucker nicht gefunden' });
+      if (!row.host?.trim() || !row.access_code?.trim()) {
+        return reply.code(400).send({ error: 'Lokale IP und Access-Code für SD-Karten-Zugriff fehlen' });
+      }
+      const remotePath = String(request.body?.path ?? '').trim();
+      if (!remotePath) return reply.code(400).send({ error: 'Dateipfad erforderlich' });
+
+      const name = remotePath.split('/').pop() || 'druck.gcode';
+      const maxBytes = Math.max(config.maxUploadMb * 1024 * 1024, 250 * 1024 * 1024);
+
+      let buffer: Buffer;
+      try {
+        buffer = await downloadPrinterSdFile(row.host.trim(), row.access_code.trim(), remotePath, maxBytes);
+      } catch (err) {
+        return reply.code(502).send({ error: (err as Error).message });
+      }
+
+      const targetModelId = request.body?.modelId ? Number(request.body.modelId) : null;
+      let modelId: number;
+      let fileId: number | null = null;
+
+      if (targetModelId && db.prepare('SELECT 1 FROM models WHERE id = ?').get(targetModelId)) {
+        const stored = await ingest(targetModelId, request.user!.id, buffer, name);
+        modelId = targetModelId;
+        fileId = stored.id;
+      } else {
+        const archived = await archiveProfile(buffer, name, '', '', request.user!.id, row.model || 'Drucker');
+        modelId = archived.id;
+        const f = db
+          .prepare('SELECT id FROM files WHERE model_id = ? ORDER BY id DESC LIMIT 1')
+          .get(modelId) as { id: number } | undefined;
+        fileId = f?.id ?? null;
+      }
+
+      if (request.body?.printId) {
+        db.prepare('UPDATE prints SET model_id = ?, file_id = ? WHERE id = ?').run(
+          modelId,
+          fileId,
+          Number(request.body.printId),
+        );
+      }
+
+      return { ok: true, modelId, fileId };
     });
   });
 

@@ -25,10 +25,15 @@ export default function FirefoxExtension() {
       <h2>Firefox-Erweiterung</h2>
       <p>Sichert MakerWorld-Druckprofile sowie STL-, 3MF- und ZIP-Downloads (z. B. Printables, Thingiverse, Cults3D)
         als komplette Projekte in der gemeinsamen Bibliothek. Jede Person verbindet ihr eigenes Konto.</p>
-      <a className="btn" href="/bambugarden-firefox.zip" download>Erweiterung herunterladen</a>
-      <p>Zum Testen in Firefox <code>about:debugging#/runtime/this-firefox</code> öffnen,
-        „Temporäres Add-on laden“ wählen und die ZIP-Datei auswählen. Nach einem Firefox-Neustart
-        erneut laden. Für die dauerhafte Installation benötigt das Paket eine Mozilla-Signatur.</p>
+      <div className="row row-wrap" style={{ gap: 8, marginBottom: 12 }}>
+        <a className="btn btn-primary" href="/bambugarden-firefox.xpi">In Firefox installieren</a>
+        <a className="btn" href="/bambugarden-firefox.zip" download>ZIP herunterladen</a>
+      </div>
+      <p className="muted" style={{ fontSize: 13 }}>
+        Klick auf <strong>In Firefox installieren</strong> öffnet direkt den Firefox-Installationsdialog
+        (signiertes Add-on, bleibt dauerhaft erhalten — unter Linux &amp; Windows). Danach unten einen
+        Verbindungscode erzeugen und im BambuGarden-Icon in der Firefox-Leiste einfügen.
+      </p>
       <p>Ein neuer Code ersetzt den bisherigen Code dieses Kontos.</p>
       <div className="row row-wrap">
         <button className="btn" onClick={() => changeKey(false)} disabled={busy}>Verbindungscode erzeugen</button>

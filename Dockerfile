@@ -47,7 +47,10 @@ ENV NODE_ENV=production \
     PORT=8080 \
     HOST=0.0.0.0
 
-RUN groupadd --system --gid 1001 bambu \
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends curl ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && groupadd --system --gid 1001 bambu \
   && useradd --system --uid 1001 --gid bambu bambu \
   && mkdir -p /data \
   && chown -R bambu:bambu /data
