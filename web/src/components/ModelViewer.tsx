@@ -38,7 +38,9 @@ export default function ModelViewer({
 
     (async () => {
       try {
-        const response = await fetch(`/api/files/${fileId}/mesh`, { credentials: 'same-origin' });
+        // ?v= folgt MESH_CACHE_VERSION im Server (lib/storage.ts): Der Browser
+        // hält Netze einen Tag vor und soll nach einer Korrektur neu laden.
+        const response = await fetch(`/api/files/${fileId}/mesh?v=2`, { credentials: 'same-origin' });
         if (!response.ok) {
           const detail = await response.json().catch(() => ({}));
           throw new Error(detail?.error ?? 'Die 3D-Daten konnten nicht geladen werden');

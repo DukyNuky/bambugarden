@@ -17,7 +17,7 @@ import {
 } from '../lib/library.js';
 import { extractMesh } from '../lib/mesh.js';
 import { absoluteUrl, bambuStudioUrl, createDownloadToken, verifyDownloadToken } from '../lib/share.js';
-import { deleteFile, deleteMesh, deleteThumbnail, safeName } from '../lib/storage.js';
+import { deleteFile, deleteMesh, deleteThumbnail, meshCachePath, safeName } from '../lib/storage.js';
 
 function originOf(request: FastifyRequest): string {
   const proto = (request.headers['x-forwarded-proto'] as string)?.split(',')[0] ?? request.protocol;
@@ -428,7 +428,7 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(415).send({ error: 'Für diesen Dateityp gibt es keine 3D-Vorschau' });
       }
 
-      const cachePath = join(config.meshDir, `${file.id}.bgm`);
+      const cachePath = meshCachePath(file.id);
       const sendBinary = (payload: Buffer | ReturnType<typeof createReadStream>) =>
         reply
           .header('Content-Type', 'application/octet-stream')

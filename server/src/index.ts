@@ -8,6 +8,7 @@ import Fastify from 'fastify';
 import { config } from './config.js';
 import { db } from './db/index.js';
 import { hashPassword } from './lib/auth.js';
+import { pruneMeshCache } from './lib/storage.js';
 import { printerManager } from './printer/manager.js';
 import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
 import { adminRoutes } from './routes/admin.js';
@@ -129,7 +130,13 @@ async function main(): Promise<void> {
     app.log.warn('Kein Frontend-Build gefunden — es wird nur die API bereitgestellt.');
   }
 
-  printerManager.start();
+  printerManager.start(app.log);
+  // Vorschaunetze einer älteren Extraktion verwerfen; sie werden neu berechnet.
+  pruneMeshCache()
+    .then((removed) => {
+      if (removed > 0) app.log.info(`${removed} veraltete 3D-Vorschaunetze verworfen.`);
+    })
+    .catch((error: Error) => app.log.warn({ err: error }, 'Mesh-Cache konnte nicht aufgeräumt werden'));
   // Trägt Filamentgewichte aus der Bambu-Cloud nach (nur Cloud-Drucker).
   startTaskSync(app.log);
 

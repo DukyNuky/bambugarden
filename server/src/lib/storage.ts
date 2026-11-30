@@ -49,9 +49,32 @@ export async function deleteThumbnail(filename: string): Promise<void> {
   await fs.rm(join(config.thumbsDir, filename), { force: true });
 }
 
+/**
+ * Stand der Netz-Extraktion. Erhöhen, wenn sich ändert, was aus einer Datei
+ * herauskommt — dann werden alle Vorschaunetze neu berechnet.
+ * 2: Mehrfach platzierte Objekte und wiederholte Bauteile werden vollständig gezeigt.
+ */
+const MESH_CACHE_VERSION = 2;
+const MESH_CACHE_SUFFIX = `.v${MESH_CACHE_VERSION}.bgm`;
+
+export function meshCachePath(fileId: number): string {
+  return join(config.meshDir, `${fileId}${MESH_CACHE_SUFFIX}`);
+}
+
 /** Zwischengelegtes Dreiecksnetz der 3D-Vorschau wegräumen. */
 export async function deleteMesh(fileId: number): Promise<void> {
-  await fs.rm(join(config.meshDir, `${fileId}.bgm`), { force: true });
+  await fs.rm(meshCachePath(fileId), { force: true });
+}
+
+/** Netze älterer Extraktionsstände löschen. Gibt die Anzahl zurück. */
+export async function pruneMeshCache(): Promise<number> {
+  let removed = 0;
+  for (const name of await fs.readdir(config.meshDir)) {
+    if (!name.endsWith('.bgm') || name.endsWith(MESH_CACHE_SUFFIX)) continue;
+    await fs.rm(join(config.meshDir, name), { force: true });
+    removed += 1;
+  }
+  return removed;
 }
 
 const UNSAFE_IN_FILENAME = new RegExp('[\\u0000-\\u001f\\u007f"/\\\\]', 'g');

@@ -22,8 +22,13 @@ function addColumnIfMissing(table: string, column: string, definition: string): 
 
 addColumnIfMissing('printers', 'cloud_uid', 'TEXT');
 
-const CURRENT_VERSION = 2;
+const CURRENT_VERSION = 3;
 const version = db.pragma('user_version', { simple: true }) as number;
+if (version < 3) {
+  // Lokale Drucke trugen "0" als Auftrags-ID ein; ein zweiter davon verletzte
+  // den Unique-Index. Seit Version 3 steht dort NULL.
+  db.prepare("UPDATE prints SET subtask_id = NULL WHERE subtask_id IN ('0', '')").run();
+}
 if (version < CURRENT_VERSION) {
   db.pragma(`user_version = ${CURRENT_VERSION}`);
 }

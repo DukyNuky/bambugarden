@@ -190,6 +190,11 @@ function normalizePath(path: string | null): string {
   return path.startsWith('/') ? path : `/${path}`;
 }
 
+/** Tiefer schachtelt kein Slicer — was darüber liegt, ist kaputt oder böswillig. */
+const MAX_DEPTH = 12;
+/** Obergrenze besuchter Objekte, damit sich Komponenten nicht exponentiell auffächern. */
+const MAX_NODES = 100_000;
+
 export function threeMfPositions(buffer: Buffer): Float32Array {
   const zip = new AdmZip(buffer);
 
@@ -205,27 +210,33 @@ export function threeMfPositions(buffer: Buffer): Float32Array {
   if (!docs.size) throw new Error('Die 3MF enthält keine Modelldaten');
 
   const out: number[] = [];
-  const seen = new Set<string>();
+  // Objekte, die gerade aufgelöst werden — nur als Schutz vor Zyklen. Schon
+  // gezeigte Objekte werden bewusst nicht gemerkt: Dieselbe Geometrie darf
+  // mehrfach erscheinen, als weitere Instanz auf der Platte oder als
+  // wiederholtes Bauteil einer Baugruppe.
+  const chain = new Set<string>();
+  let nodes = 0;
 
   function emit(path: string, objectid: string, matrix: Matrix, depth: number): void {
-    if (depth > 12) return;
+    if (depth > MAX_DEPTH || ++nodes > MAX_NODES || out.length / 9 >= MAX_TRIANGLES) return;
 
-    const key = `${path}#${objectid}@${depth}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-
-    const doc = docs.get(path) ?? docs.get(ROOT_PATH);
-    const object = doc?.objects.get(objectid);
+    const docPath = docs.has(path) ? path : ROOT_PATH;
+    const object = docs.get(docPath)?.objects.get(objectid);
     if (!object) return;
 
+    const key = `${docPath}#${objectid}`;
+    if (chain.has(key)) return;
+
+    chain.add(key);
     for (const component of object.components) {
       emit(
-        normalizePath(component.path ?? path),
+        normalizePath(component.path ?? docPath),
         component.objectid,
         multiply(component.matrix, matrix),
         depth + 1,
       );
     }
+    chain.delete(key);
 
     const { vertices, triangleIndices } = object;
     if (!vertices || !triangleIndices) return;

@@ -31,11 +31,42 @@ type Connection = {
 
 const RUNNING_STATES = new Set(['RUNNING', 'PAUSE', 'PREPARE', 'SLICING']);
 
+/** Was der Manager vom Fastify-Logger braucht. */
+type Logger = { warn: (details: object, message: string) => void };
+
+type OpenPrint = { id: number; task_name: string; subtask_id: string | null; layers_total: number | null };
+
+/** Lokale Drucke (SD-Karte, LAN) melden als Auftrags-ID "0" oder gar keine. */
+function taskId(value: string | null | undefined): string | null {
+  const id = String(value ?? '').trim();
+  return id && id !== '0' ? id : null;
+}
+
+/**
+ * Gehört der offene Eintrag zu dem Auftrag, den der Drucker gerade meldet?
+ * Der Name ändert sich während eines Drucks nicht; die Auftrags-ID entscheidet
+ * zusätzlich, wenn beide Seiten eine echte haben.
+ */
+function sameJob(open: OpenPrint, status: PrinterStatus): boolean {
+  if (status.taskName && open.task_name !== status.taskName) return false;
+  const known = taskId(open.subtask_id);
+  const reported = taskId(status.subtaskId);
+  return !known || !reported || known === reported;
+}
+
+/** ISO-Zeitstempel im Format von datetime('now'): UTC ohne Zonenangabe. */
+function sqlTime(iso: string): string | null {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? new Date(time).toISOString().replace('T', ' ').slice(0, 19) : null;
+}
+
 class PrinterManager extends EventEmitter {
   private connections = new Map<number, Connection>();
+  private log: Logger = { warn: (details, message) => console.warn(message, details) };
 
   /** Alle aktivierten Drucker aus der DB verbinden. */
-  start(): void {
+  start(log?: Logger): void {
+    if (log) this.log = log;
     const rows = db.prepare('SELECT * FROM printers WHERE enabled = 1').all() as PrinterRow[];
     for (const row of rows) this.connect(row);
   }
@@ -169,7 +200,13 @@ class PrinterManager extends EventEmitter {
         return;
       }
       if (!message?.print) return;
-      this.handleReport(conn, message.print as BambuPrintReport);
+      // Der Handler läuft innerhalb von mqtt.js, das Exceptions nicht abfängt:
+      // Ein Fehler hier würde sonst den ganzen Prozess beenden.
+      try {
+        this.handleReport(conn, message.print as BambuPrintReport);
+      } catch (error) {
+        this.log.warn({ err: error, printerId: row.id }, 'Druckermeldung konnte nicht verarbeitet werden');
+      }
     });
 
     client.on('error', (error) => {
@@ -189,7 +226,12 @@ class PrinterManager extends EventEmitter {
   private handleReport(conn: Connection, report: BambuPrintReport): void {
     const previous = conn.status;
     conn.status = mergeReport(previous, report);
-    this.trackPrint(conn, previous, conn.status);
+    try {
+      this.trackPrint(conn, previous, conn.status);
+    } catch (error) {
+      // Die Druckhistorie darf den Live-Status nicht mitreißen.
+      this.log.warn({ err: error, printerId: conn.row.id }, 'Druckhistorie konnte nicht fortgeschrieben werden');
+    }
     this.schedulePersist(conn);
     this.emitUpdate(conn);
   }
@@ -199,40 +241,54 @@ class PrinterManager extends EventEmitter {
    * Job-Events, also wird der Übergang IDLE→RUNNING→FINISH ausgewertet.
    */
   private trackPrint(conn: Connection, previous: PrinterStatus, next: PrinterStatus): void {
-    const wasRunning = RUNNING_STATES.has(previous.state);
-    const isRunning = RUNNING_STATES.has(next.state);
+    const printerId = conn.row.id;
 
-    if (isRunning && next.state === 'RUNNING' && next.taskName) {
-      const existing = this.findOpenPrint(conn.row.id, next);
-      if (!existing) {
-        const link = this.matchLibraryFile(next.gcodeFile || next.taskName);
-        db.prepare(
-          `INSERT INTO prints (printer_id, task_name, gcode_file, subtask_id, model_id, file_id,
-                               status, layers_total)
-           VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`,
-        ).run(
-          conn.row.id,
-          next.taskName,
-          next.gcodeFile || null,
-          next.subtaskId || null,
-          link?.modelId ?? null,
-          link?.fileId ?? null,
-          next.totalLayers || null,
-        );
-      } else if (next.totalLayers && !existing.layers_total) {
-        db.prepare('UPDATE prints SET layers_total = ? WHERE id = ?').run(next.totalLayers, existing.id);
+    if (next.state === 'RUNNING' && next.taskName) {
+      const open = this.openPrint(printerId);
+      if (open && sameJob(open, next)) {
+        if (next.totalLayers && !open.layers_total) {
+          db.prepare('UPDATE prints SET layers_total = ? WHERE id = ?').run(next.totalLayers, open.id);
+        }
+        return;
       }
+
+      // Ein offener Eintrag zu einem anderen Auftrag ist vorbei, ohne dass wir
+      // sein Ende gesehen haben. Abschließen, statt den neuen Druck darin
+      // aufgehen zu lassen.
+      if (open) this.closeUnseen(printerId, previous);
+
+      const link = this.matchLibraryFile(next.gcodeFile || next.taskName);
+      db.prepare(
+        `INSERT INTO prints (printer_id, task_name, gcode_file, subtask_id, model_id, file_id,
+                             status, layers_total)
+         VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`,
+      ).run(
+        printerId,
+        next.taskName,
+        next.gcodeFile || null,
+        taskId(next.subtaskId),
+        link?.modelId ?? null,
+        link?.fileId ?? null,
+        next.totalLayers || null,
+      );
       return;
     }
 
-    if (!wasRunning) return;
+    if (!RUNNING_STATES.has(previous.state)) return;
 
     const finalStatus =
       next.state === 'FINISH' ? 'finished' : next.state === 'FAILED' ? 'failed' : null;
     if (!finalStatus) return;
 
-    const open = this.findOpenPrint(conn.row.id, previous);
+    const open = this.openPrint(printerId);
     if (!open) return;
+
+    // Den gerade beendeten Auftrag haben wir nie laufen sehen — der offene
+    // Eintrag gehört zu einem früheren.
+    if (!sameJob(open, next)) {
+      this.closeUnseen(printerId, previous);
+      return;
+    }
 
     db.prepare(
       `UPDATE prints
@@ -244,31 +300,38 @@ class PrinterManager extends EventEmitter {
 
     // Anlass für den Filament-Abgleich mit der Cloud (siehe taskSync).
     if (finalStatus === 'finished') {
-      this.emit('print-finished', { printerId: conn.row.id, printId: open.id });
+      this.emit('print-finished', { printerId, printId: open.id });
     }
   }
 
-  private findOpenPrint(
-    printerId: number,
-    status: PrinterStatus,
-  ): { id: number; layers_total: number | null } | undefined {
-    if (status.subtaskId) {
-      const bySubtask = db
-        .prepare(
-          `SELECT id, layers_total FROM prints
-            WHERE printer_id = ? AND subtask_id = ? AND status = 'running'`,
-        )
-        .get(printerId, status.subtaskId) as { id: number; layers_total: number | null } | undefined;
-      if (bySubtask) return bySubtask;
-    }
-
+  private openPrint(printerId: number): OpenPrint | undefined {
     return db
       .prepare(
-        `SELECT id, layers_total FROM prints
+        `SELECT id, task_name, subtask_id, layers_total FROM prints
           WHERE printer_id = ? AND status = 'running'
-          ORDER BY started_at DESC LIMIT 1`,
+          ORDER BY started_at DESC, id DESC LIMIT 1`,
       )
-      .get(printerId) as { id: number; layers_total: number | null } | undefined;
+      .get(printerId) as OpenPrint | undefined;
+  }
+
+  /**
+   * Offene Einträge abschließen, deren Ende wir verpasst haben (Verbindung
+   * weg, Neustart). Wie der Druck ausging, ist unbekannt; er zählt als fertig,
+   * weil das der Normalfall ist. Als Ende gilt die letzte Meldung davor. Die
+   * Dauer bleibt leer — im Cloud-Modus trägt der Abgleich mit den
+   * Cloud-Aufträgen sie samt Gewicht nach.
+   */
+  private closeUnseen(printerId: number, lastSeen: PrinterStatus): void {
+    const closed = db
+      .prepare(
+        `UPDATE prints
+            SET status = 'finished',
+                finished_at = MAX(started_at, COALESCE(?, datetime('now')))
+          WHERE printer_id = ? AND status = 'running'`,
+      )
+      .run(sqlTime(lastSeen.updatedAt), printerId);
+
+    if (closed.changes > 0) this.emit('print-finished', { printerId });
   }
 
   /**
@@ -302,12 +365,17 @@ class PrinterManager extends EventEmitter {
     if (conn.persistTimer) return;
     conn.persistTimer = setTimeout(() => {
       conn.persistTimer = null;
-      db.prepare(
-        `INSERT INTO printer_state (printer_id, online, state, updated_at)
-         VALUES (?, ?, ?, datetime('now'))
-         ON CONFLICT(printer_id) DO UPDATE
-           SET online = excluded.online, state = excluded.state, updated_at = excluded.updated_at`,
-      ).run(conn.row.id, conn.status.online ? 1 : 0, JSON.stringify(conn.status));
+      // Läuft im Timer: Eine Exception würde hier ebenfalls den Prozess beenden.
+      try {
+        db.prepare(
+          `INSERT INTO printer_state (printer_id, online, state, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT(printer_id) DO UPDATE
+             SET online = excluded.online, state = excluded.state, updated_at = excluded.updated_at`,
+        ).run(conn.row.id, conn.status.online ? 1 : 0, JSON.stringify(conn.status));
+      } catch (error) {
+        this.log.warn({ err: error, printerId: conn.row.id }, 'Druckerstatus konnte nicht gespeichert werden');
+      }
     }, 5_000);
   }
 
