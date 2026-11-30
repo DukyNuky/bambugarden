@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireAdmin, requireUser } from '../lib/auth.js';
-import { archiveProfile, ingest } from '../lib/library.js';
+import { archivePrinted, ingest } from '../lib/library.js';
+import { archiveMissing } from '../printer/archive.js';
 import {
   cloudDevices,
   cloudLogin,
@@ -188,12 +189,13 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
         modelId = targetModelId;
         fileId = stored.id;
       } else {
-        const archived = await archiveProfile(buffer, name, '', '', request.user!.id, row.model || 'Drucker');
+        const archived = await archivePrinted(buffer, name, {
+          taskName: name,
+          tag: row.model || 'Drucker',
+          userId: request.user!.id,
+        });
         modelId = archived.id;
-        const f = db
-          .prepare('SELECT id FROM files WHERE model_id = ? ORDER BY id DESC LIMIT 1')
-          .get(modelId) as { id: number } | undefined;
-        fileId = f?.id ?? null;
+        fileId = archived.fileId;
       }
 
       if (request.body?.printId) {
@@ -206,6 +208,21 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
 
       return { ok: true, modelId, fileId };
     });
+
+    /**
+     * Ältere, noch nicht verknüpfte Drucke von der SD-Karte nachholen. Die
+     * Oberfläche ruft das portionsweise auf, bis `more` false ist.
+     */
+    secured.post<{ Params: { id: string }; Body: { after?: number } }>(
+      '/api/printers/:id/archive-missing',
+      async (request, reply) => {
+        try {
+          return await archiveMissing(Number(request.params.id), Number(request.body?.after) || 0);
+        } catch (err) {
+          return reply.code(502).send({ error: (err as Error).message });
+        }
+      },
+    );
   });
 
   app.register(async (adminOnly) => {

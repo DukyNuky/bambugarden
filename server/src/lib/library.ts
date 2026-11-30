@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
-import { detectKind, parseStl, parseThreeMf } from './parse.js';
+import { detectKind, parseStl, parseThreeMf, type MakerworldMeta, type ThreeMfMeta } from './parse.js';
 import { deleteFile, deleteThumbnail, safeName, storeBuffer, storeThumbnail } from './storage.js';
 
 export type FileRow = {
@@ -115,9 +115,51 @@ function attachFile(
       modelId,
     );
   }
+  fillModelFromMakerworld(modelId, makerworldOf(meta));
   db.prepare("UPDATE models SET updated_at = datetime('now') WHERE id = ?").run(modelId);
 
   return db.prepare('SELECT * FROM files WHERE id = ?').get(Number(result.lastInsertRowid)) as FileRow;
+}
+
+/** MakerWorld-Steckbrief einer eingelesenen Datei, falls vorhanden. */
+export function makerworldOf(meta: unknown): MakerworldMeta | null {
+  return (meta as Partial<ThreeMfMeta> | null)?.makerworld ?? null;
+}
+
+/** Leere Felder eines Models mit Designer und Lizenz aus dem Steckbrief füllen. */
+export function fillModelFromMakerworld(modelId: number, makerworld: MakerworldMeta | null): void {
+  if (!makerworld?.designer && !makerworld?.license) return;
+  db.prepare(
+    `UPDATE models
+        SET designer = COALESCE(NULLIF(designer, ''), ?),
+            license = COALESCE(NULLIF(license, ''), ?)
+      WHERE id = ?`,
+  ).run(makerworld.designer ?? null, makerworld.license ?? null, modelId);
+}
+
+/** Das Model, in dem schon eine Datei desselben MakerWorld-Designs liegt. */
+export function modelForDesign(designModelId: string): number | null {
+  const row = db
+    .prepare(
+      `SELECT model_id FROM files
+        WHERE json_extract(meta, '$.makerworld.designModelId') = ?
+        ORDER BY id LIMIT 1`,
+    )
+    .get(designModelId) as { model_id: number } | undefined;
+  return row?.model_id ?? null;
+}
+
+/** Model einer gleichnamigen eigenen Datei (ohne MakerWorld-Kennung) — ein Nachdruck. */
+function modelForOwnFile(name: string): number | null {
+  const row = db
+    .prepare(
+      `SELECT model_id FROM files
+        WHERE orig_name = ? COLLATE NOCASE
+          AND json_extract(meta, '$.makerworld.designModelId') IS NULL
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(safeName(name)) as { model_id: number } | undefined;
+  return row?.model_id ?? null;
 }
 
 export function createModel(
@@ -168,35 +210,103 @@ export function isPrintableFile(name: string, data: Buffer): boolean {
   }
 }
 
-/** Ein kompletter Download entspricht genau einem Druckprofil in der Bibliothek. */
-export async function archiveProfile(
-  buffer: Buffer, name: string, title: string, designer: string,
-  userId: number | null = null, tag = 'MakerWorld', sourceUrl = '',
-) {
+type ArchiveOptions = {
+  /** Vorgegebener Titel, etwa vom Helfer — schlägt alles andere. */
+  title?: string;
+  /** Titel, wenn weder Vorgabe noch MakerWorld-Steckbrief einen liefern. */
+  fallbackTitle?: string;
+  designer?: string;
+  userId?: number | null;
+  tag?: string;
+  sourceUrl?: string;
+  /** Eigene Dateien (ohne MakerWorld-Kennung) mit gleichem Namen zusammenlegen. */
+  joinSameName?: boolean;
+};
+
+/**
+ * Eine Datei einlagern und zuordnen: Gleiche Datei → vorhandener Eintrag.
+ * Gleiches MakerWorld-Design → weiteres Profil im vorhandenen Model. Auf
+ * Wunsch gleichnamige eigene Datei → dasselbe Model. Sonst ein neues Model.
+ */
+async function archiveFile(
+  buffer: Buffer,
+  name: string,
+  options: ArchiveOptions,
+): Promise<{ id: number; fileId: number }> {
   const hash = createHash('sha256').update(buffer).digest('hex');
-  const lookup = db.prepare('SELECT model_id AS id FROM files WHERE sha256 = ? LIMIT 1');
-  const existing = () => lookup.get(hash) as { id: number } | undefined;
+  const lookup = db.prepare('SELECT model_id AS id, id AS fileId FROM files WHERE sha256 = ? LIMIT 1');
+  const existing = () => lookup.get(hash) as { id: number; fileId: number } | undefined;
   const found = existing();
   if (found) return found;
 
+  const userId = options.userId ?? null;
   const file = await prepareFile(buffer, name);
   let attached = false;
   try {
     const result = db.transaction(() => {
       const duplicate = existing();
-      if (duplicate) return { id: duplicate.id, created: false };
-      const id = createModel(userId, title || titleFromFilename(name), { designer, tags: tag, sourceUrl });
-      attachFile(id, userId, name, file);
-      return { id, created: true };
+      if (duplicate) return { ...duplicate, created: false };
+
+      const makerworld = makerworldOf(file.meta);
+      const known =
+        (makerworld?.designModelId ? modelForDesign(makerworld.designModelId) : null) ??
+        (options.joinSameName && !makerworld ? modelForOwnFile(name) : null);
+
+      if (known && options.sourceUrl) {
+        db.prepare("UPDATE models SET source_url = ? WHERE id = ? AND COALESCE(source_url, '') = ''").run(
+          options.sourceUrl,
+          known,
+        );
+      }
+
+      const id =
+        known ??
+        createModel(
+          userId,
+          options.title || makerworld?.title || options.fallbackTitle || titleFromFilename(name),
+          {
+            designer: options.designer || makerworld?.designer || '',
+            license: makerworld?.license ?? '',
+            tags: options.tag ?? '',
+            sourceUrl: options.sourceUrl ?? '',
+          },
+        );
+      const row = attachFile(id, userId, name, file);
+      return { id, fileId: row.id, created: true };
     }).immediate();
     attached = result.created;
-    return { id: result.id };
+    return { id: result.id, fileId: result.fileId };
   } finally {
     if (!attached) {
       await deleteFile(file.stored.filename);
       if (file.thumb) await deleteThumbnail(file.thumb);
     }
   }
+}
+
+/** Ein kompletter Download entspricht genau einem Druckprofil in der Bibliothek. */
+export function archiveProfile(
+  buffer: Buffer, name: string, title: string, designer: string,
+  userId: number | null = null, tag = 'MakerWorld', sourceUrl = '',
+): Promise<{ id: number; fileId: number }> {
+  return archiveFile(buffer, name, { title, designer, userId, tag, sourceUrl });
+}
+
+/**
+ * Eine gedruckte Platte von der SD-Karte. Nachdrucke eigener Projekte landen
+ * über den gleichen Dateinamen im selben Model.
+ */
+export function archivePrinted(
+  buffer: Buffer,
+  name: string,
+  options: { taskName: string; tag: string; userId?: number | null },
+): Promise<{ id: number; fileId: number }> {
+  return archiveFile(buffer, name, {
+    fallbackTitle: titleFromFilename(options.taskName),
+    tag: options.tag,
+    userId: options.userId ?? null,
+    joinSameName: true,
+  });
 }
 
 /**

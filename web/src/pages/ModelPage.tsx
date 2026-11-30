@@ -46,6 +46,8 @@ function fileFacts(file: StoredFile): string[] {
   const facts: string[] = [formatBytes(file.size)];
   const meta = file.meta ?? {};
 
+  // Unterscheidet die Varianten eines MakerWorld-Designs voneinander.
+  if (meta.makerworld?.profileTitle) facts.push(`Profil „${meta.makerworld.profileTitle}“`);
   if (meta.totalPrediction) facts.push(`≈ ${formatDuration(meta.totalPrediction)}`);
   if (meta.totalWeight) facts.push(`${meta.totalWeight} g`);
   if (meta.filamentTypes?.length) facts.push(meta.filamentTypes.join(' + '));

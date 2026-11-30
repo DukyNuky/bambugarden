@@ -28,6 +28,18 @@ export type ThreeMfPlate = {
   filaments: FilamentInfo[];
 };
 
+/** Was Bambu Studio aus MakerWorld in die 3MF schreibt. */
+export type MakerworldMeta = {
+  /** Kennung des Designs — gleich für alle Profile und Fassungen eines Modells. */
+  designModelId?: string;
+  /** Kennung des Druckprofils. */
+  profileId?: string;
+  profileTitle?: string;
+  title?: string;
+  designer?: string;
+  license?: string;
+};
+
 export type ThreeMfMeta = {
   plates: ThreeMfPlate[];
   layerHeight?: number;
@@ -38,6 +50,8 @@ export type ThreeMfMeta = {
   totalWeight?: number;
   /** Ob im Archiv ein eingebettetes Vorschaubild gefunden wurde. */
   hasThumbnail: boolean;
+  /** null: geprüft, aber keine MakerWorld-Datei. */
+  makerworld?: MakerworldMeta | null;
 };
 
 /**
@@ -181,6 +195,8 @@ export function parseThreeMf(buffer: Buffer): { meta: ThreeMfMeta; thumbnail?: B
     }
   }
 
+  meta.makerworld = makerworldMeta(rootModelEntry(zip));
+
   // Größtes Platten-PNG als Vorschaubild; die "_small"-Varianten sind zu klein.
   const thumbEntry = entries
     .filter((e) => /^Metadata\/(plate_\d+|thumbnail|top_\d+)\.png$/i.test(e.entryName))
@@ -194,6 +210,63 @@ export function parseThreeMf(buffer: Buffer): { meta: ThreeMfMeta; thumbnail?: B
   }
 
   return { meta, thumbnail };
+}
+
+export function rootModelEntry(zip: AdmZip): AdmZip.IZipEntry | undefined {
+  return zip
+    .getEntries()
+    .find((entry) => entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase() === '3d/3dmodel.model');
+}
+
+const MAKERWORLD_FIELDS: Record<string, keyof MakerworldMeta> = {
+  DesignModelId: 'designModelId',
+  DesignProfileId: 'profileId',
+  ProfileTitle: 'profileTitle',
+  Title: 'title',
+  Designer: 'designer',
+  License: 'license',
+};
+
+/** Größere Modelldateien werden für den Steckbrief nicht entpackt. */
+const MAX_MODEL_XML_BYTES = 256 * 1024 * 1024;
+
+/**
+ * MakerWorld-Steckbrief aus `3D/3dmodel.model`. Bambu Studio schreibt diese
+ * Angaben mal vor, mal hinter die Meshes — bei großen Modellen ans Ende von
+ * vielen Megabyte XML. Deshalb wird der ganze Puffer nach `<metadata ` durchsucht,
+ * dekodiert werden aber nur die Fundstellen.
+ */
+export function makerworldMeta(entry: AdmZip.IZipEntry | undefined): MakerworldMeta | null {
+  if (!entry || entry.header.size > MAX_MODEL_XML_BYTES) return null;
+
+  const xml = entry.getData();
+  const marker = Buffer.from('<metadata ');
+  const found: MakerworldMeta = {};
+
+  for (let at = xml.indexOf(marker); at !== -1; at = xml.indexOf(marker, at + marker.length)) {
+    const tag = /^<metadata\b([^>]*)>([^<]*)<\/metadata>/.exec(
+      xml.toString('utf8', at, Math.min(xml.length, at + 4096)),
+    );
+    const field = tag ? MAKERWORLD_FIELDS[/\bname="([^"]*)"/.exec(tag[1])?.[1] ?? ''] : undefined;
+    if (!tag || !field || found[field]) continue;
+
+    const value = decodeXml(tag[2]).trim().slice(0, 300);
+    if (value) found[field] = value;
+  }
+
+  return found.designModelId || found.profileId ? found : null;
+}
+
+function decodeXml(value: string): string {
+  const char = (code: number) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '');
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => char(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => char(Number(dec)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
 }
 
 function first(value: unknown): unknown {

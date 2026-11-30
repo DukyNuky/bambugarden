@@ -13,7 +13,7 @@ services:
     # nach einem Update ein anderes Image und legt den Container neu an, statt
     # bei einem unveränderten "latest" alles beim Alten zu lassen.
     # Zum Anheben: npm run set-version <x.y.z> — das fasst alle Stellen an.
-    image: ${IMAGE_NAME:-bambugarden:0.11.2}
+    image: ${IMAGE_NAME:-bambugarden:0.12.0}
     container_name: ${CONTAINER_NAME:-bambugarden}
     hostname: ${CONTAINER_NAME:-bambugarden}
     restart: unless-stopped
@@ -21,7 +21,7 @@ services:
     # Sichtbar in Portainer unter den Container-Details.
     labels:
       org.opencontainers.image.title: BambuGarden
-      org.opencontainers.image.version: "0.11.2"
+      org.opencontainers.image.version: "0.12.0"
       org.opencontainers.image.source: https://github.com/DukyNuky/bambugarden
 
     ports:

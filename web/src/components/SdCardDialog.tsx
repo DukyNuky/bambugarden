@@ -32,6 +32,9 @@ export default function SdCardDialog({
       : '',
   );
   const [importing, setImporting] = useState<string | null>(null);
+  const [catchUp, setCatchUp] = useState<{ running: boolean; linked: number; skipped: number; failed: number } | null>(
+    null,
+  );
 
   const loadFiles = useCallback(async () => {
     setLoading(true);
@@ -91,6 +94,39 @@ export default function SdCardDialog({
       setError((err as Error).message);
     } finally {
       setImporting(null);
+    }
+  }
+
+  /** Ältere, noch nicht verknüpfte Drucke portionsweise von der Karte holen. */
+  async function catchUpPrints() {
+    const totals = { linked: 0, skipped: 0, failed: 0 };
+    setCatchUp({ running: true, ...totals });
+    setError('');
+    try {
+      let after = 0;
+      for (;;) {
+        const step = await api.post<{ linked: number; skipped: number; failed: number; lastId: number; more: boolean }>(
+          `/api/printers/${printer.id}/archive-missing`,
+          { after },
+        );
+        totals.linked += step.linked;
+        totals.skipped += step.skipped;
+        totals.failed += step.failed;
+        setCatchUp({ running: step.more, ...totals });
+        if (!step.more) break;
+        after = step.lastId;
+      }
+      toast(
+        totals.linked > 0
+          ? `${totals.linked} ältere Drucke gesichert und verknüpft`
+          : 'Keine weiteren Drucke auf der SD-Karte gefunden',
+        totals.linked > 0 ? 'ok' : 'info',
+      );
+      onUpdated();
+      void loadFiles();
+    } catch (err) {
+      setError((err as Error).message);
+      setCatchUp((prev) => (prev ? { ...prev, running: false } : null));
     }
   }
 
@@ -181,6 +217,27 @@ export default function SdCardDialog({
           <div className="faint" style={{ fontSize: 11.5, marginBottom: 10 }}>
             Tipp: <strong>.gcode</strong>-Dateien werden beim Sichern automatisch gzip-komprimiert (~80 % kleiner) und beim Öffnen in Bambu Studio wieder entpackt.
           </div>
+
+          {!linkToPrint && (
+            <div className="alert alert-info" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                Nach jedem Druck sichert BambuGarden die gedruckte Platte automatisch von hier und verknüpft
+                sie mit dem Druck. Ältere Drucke lassen sich nachholen, solange ihre Datei noch auf der Karte liegt.
+                {catchUp && (
+                  <div style={{ marginTop: 4, fontWeight: 600 }}>
+                    {catchUp.running ? 'Läuft … ' : 'Fertig: '}
+                    {catchUp.linked} gesichert
+                    {catchUp.skipped > 0 && ` · ${catchUp.skipped} nicht auf der Karte oder Kalibrierung`}
+                    {catchUp.failed > 0 && ` · ${catchUp.failed} fehlgeschlagen`}
+                  </div>
+                )}
+              </div>
+              <button className="btn btn-sm" onClick={catchUpPrints} disabled={catchUp?.running || importing !== null}>
+                <IconImport size={13} />
+                {catchUp?.running ? 'Holt nach …' : 'Ältere Drucke nachholen'}
+              </button>
+            </div>
+          )}
 
           {loading ? (
             <div className="empty">Lese SD-Karte von {printer.host} …</div>

@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS files (
 );
 CREATE INDEX IF NOT EXISTS idx_files_hash ON files(sha256);
 CREATE INDEX IF NOT EXISTS idx_files_model ON files(model_id);
+-- MakerWorld-Design einer Datei: Profile und Fassungen desselben Designs gehören in ein Model.
+CREATE INDEX IF NOT EXISTS idx_files_design ON files(json_extract(meta, '$.makerworld.designModelId'));
 
 CREATE TABLE IF NOT EXISTS tags (
   id   INTEGER PRIMARY KEY AUTOINCREMENT,

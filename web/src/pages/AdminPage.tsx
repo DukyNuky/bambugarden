@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { IconCheck, IconCopy, IconPlus, IconTrash } from '../components/Icons';
 import Modal from '../components/Modal';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate, initials } from '../lib/format';
+import { useToast } from '../lib/toast';
 
 type AdminUser = {
   id: number;
@@ -110,6 +112,154 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
         </>
       )}
     </Modal>
+  );
+}
+
+type VariantModel = { id: number; title: string; files: number; prints: number };
+
+type CleanupPreview = {
+  groups: { designModelId: string; title: string; keep: VariantModel; merge: VariantModel[] }[];
+  titles: { id: number; title: string; newTitle: string }[];
+};
+
+/** MakerWorld-Varianten zusammenführen und aus Dateinamen gebildete Titel ersetzen. */
+function LibraryCleanup() {
+  const toast = useToast();
+  const [preview, setPreview] = useState<CleanupPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setPreview(await api.get<CleanupPreview>('/api/admin/library/cleanup'));
+  }, []);
+
+  useEffect(() => {
+    load().catch((err) => setError((err as Error).message));
+  }, [load]);
+
+  const removed = preview?.groups.reduce((sum, group) => sum + group.merge.length, 0) ?? 0;
+
+  async function run() {
+    if (!preview) return;
+    const question =
+      `${preview.groups.length} Designs zusammenführen (${removed} Models gehen darin auf) und ` +
+      `${preview.titles.length} Titel übernehmen? Vorher wird die Datenbank gesichert.`;
+    if (!confirm(question)) return;
+
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.post<{
+        merged: number;
+        removed: number;
+        duplicates: number;
+        retitled: number;
+        backup: string;
+      }>('/api/admin/library/cleanup');
+      toast(
+        `${result.merged} Designs zusammengeführt` +
+          (result.duplicates > 0 ? `, ${result.duplicates} doppelte Dateien entfernt` : '') +
+          `, ${result.retitled} Titel übernommen · Sicherung ${result.backup}`,
+        'ok',
+      );
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel" style={{ marginTop: 20 }}>
+      <div className="panel-title">
+        <h2>Bibliothek aufräumen</h2>
+        {preview && (
+          <span className="faint" style={{ fontSize: 12 }}>
+            {preview.groups.length} Designs · {preview.titles.length} Titel
+          </span>
+        )}
+      </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {preview === null ? (
+        <div className="faint">Lade …</div>
+      ) : preview.groups.length === 0 && preview.titles.length === 0 ? (
+        <div className="faint">Nichts zu tun: Jedes MakerWorld-Design liegt in genau einem Model.</div>
+      ) : (
+        <>
+          <div className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
+            Profile und Fassungen desselben MakerWorld-Designs werden zu einem Model. Das älteste bleibt;
+            Dateien, Drucke, Tags, Favoriten und Sammlungen ziehen mit um, byte-gleiche Dateien bleiben
+            nur einmal. Aus Dateinamen gebildete Titel werden durch den Titel aus der 3MF ersetzt, von Hand
+            vergebene bleiben. Vorher wird die Datenbank gesichert.
+          </div>
+
+          {preview.groups.length > 0 && (
+            <div className="table-wrap" style={{ marginBottom: 14 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Design</th>
+                    <th>Models, die zusammengeführt werden</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.groups.map((group) => (
+                    <tr key={group.designModelId}>
+                      <td>
+                        <Link to={`/model/${group.keep.id}`} style={{ color: 'var(--accent)', fontWeight: 500 }}>
+                          {group.title}
+                        </Link>
+                      </td>
+                      <td className="muted" style={{ fontSize: 12.5 }}>
+                        {[group.keep, ...group.merge].map((model) => (
+                          <div key={model.id}>
+                            {model.title}
+                            <span className="faint">
+                              {' '}
+                              · {model.files} {model.files === 1 ? 'Datei' : 'Dateien'}
+                              {model.prints > 0 && ` · ${model.prints}× gedruckt`}
+                            </span>
+                          </div>
+                        ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {preview.titles.length > 0 && (
+            <div className="table-wrap" style={{ marginBottom: 14 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Bisheriger Titel</th>
+                    <th>Titel aus der 3MF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.titles.map((fix) => (
+                    <tr key={fix.id}>
+                      <td className="muted">{fix.title}</td>
+                      <td>{fix.newTitle}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <button className="btn btn-primary" onClick={run} disabled={busy}>
+            <IconCheck size={15} />
+            {busy ? 'Räume auf …' : 'Aufräumen'}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -297,6 +447,8 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+
+      <LibraryCleanup />
 
       {creating && (
         <InviteDialog

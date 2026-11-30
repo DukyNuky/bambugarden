@@ -302,6 +302,9 @@ class PrinterManager extends EventEmitter {
     if (finalStatus === 'finished') {
       this.emit('print-finished', { printerId, printId: open.id });
     }
+    // Anlass, die gedruckte Platte von der SD-Karte zu sichern (siehe archive.ts) —
+    // auch nach einem Fehlschlag, denn genau die will man meist nochmal drucken.
+    this.emit('print-ended', { printerId, printId: open.id, status: finalStatus });
   }
 
   private openPrint(printerId: number): OpenPrint | undefined {

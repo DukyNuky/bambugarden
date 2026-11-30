@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { basename } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { hashPassword, requireAdmin } from '../lib/auth.js';
+import { cleanupLibrary, titleFixes, variantGroups } from '../lib/variants.js';
 
 /** Gut vorlesbarer Code ohne leicht verwechselbare Zeichen (0/O, 1/I). */
 function inviteCode(): string {
@@ -121,5 +123,17 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.delete<{ Params: { code: string } }>('/api/admin/invites/:code', async (request) => {
     db.prepare('DELETE FROM invites WHERE code = ? AND used_by IS NULL').run(request.params.code);
     return { ok: true };
+  });
+
+  /** Vorschau fürs Aufräumen: verteilte MakerWorld-Designs und automatisch vergebene Titel. */
+  app.get('/api/admin/library/cleanup', async () => {
+    const groups = variantGroups();
+    const involved = new Set(groups.flatMap((group) => [group.keep.id, ...group.merge.map((m) => m.id)]));
+    return { groups, titles: titleFixes().filter((fix) => !involved.has(fix.id)) };
+  });
+
+  app.post('/api/admin/library/cleanup', async () => {
+    const result = await cleanupLibrary();
+    return { ...result, backup: basename(result.backup) };
   });
 }

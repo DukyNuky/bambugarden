@@ -94,6 +94,15 @@ export type StoredFileMeta = {
   filamentTypes?: string[];
   printerModel?: string;
   plates?: { index: number; prediction?: number; weight?: number; objects: string[] }[];
+  /** Steckbrief aus der 3MF, wenn sie von MakerWorld stammt. */
+  makerworld?: {
+    designModelId?: string;
+    profileId?: string;
+    profileTitle?: string;
+    title?: string;
+    designer?: string;
+    license?: string;
+  } | null;
 };
 
 export type StoredFile = {

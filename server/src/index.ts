@@ -9,6 +9,8 @@ import { config } from './config.js';
 import { db } from './db/index.js';
 import { hashPassword } from './lib/auth.js';
 import { pruneMeshCache } from './lib/storage.js';
+import { backfillMakerworld } from './lib/variants.js';
+import { startPrintArchive, stopPrintArchive } from './printer/archive.js';
 import { printerManager } from './printer/manager.js';
 import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
 import { adminRoutes } from './routes/admin.js';
@@ -139,12 +141,22 @@ async function main(): Promise<void> {
     .catch((error: Error) => app.log.warn({ err: error }, 'Mesh-Cache konnte nicht aufgeräumt werden'));
   // Trägt Filamentgewichte aus der Bambu-Cloud nach (nur Cloud-Drucker).
   startTaskSync(app.log);
+  // Sichert nach jedem Druck die Platte von der SD-Karte (wenn der Zugriff eingerichtet ist).
+  startPrintArchive(app.log);
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(
     `BambuGarden ${buildInfo.version} (${buildInfo.commit}, gebaut ${buildInfo.buildTime}) ` +
       `läuft auf http://${config.host}:${config.port}`,
   );
+
+  // MakerWorld-Kennungen älterer 3MFs einmalig nachtragen — erst nach dem Start,
+  // damit der Server derweil schon antwortet.
+  backfillMakerworld()
+    .then(({ checked, found }) => {
+      if (checked > 0) app.log.info(`MakerWorld-Kennungen geprüft: ${checked} Dateien, ${found} mit Kennung.`);
+    })
+    .catch((error: Error) => app.log.warn({ err: error }, 'MakerWorld-Kennungen konnten nicht nachgetragen werden'));
 }
 
 function findWebDir(): string | null {
@@ -161,6 +173,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     app.log.info('Herunterfahren …');
     stopTaskSync();
+    stopPrintArchive();
     printerManager.stop();
     app.close().then(() => process.exit(0));
   });

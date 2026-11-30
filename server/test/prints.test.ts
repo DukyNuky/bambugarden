@@ -128,6 +128,22 @@ test('lokaler Druck ohne ID bleibt über Statuswechsel derselbe Eintrag', () => 
   );
 });
 
+test('Druckende meldet print-ended — auch nach einem Fehlschlag', () => {
+  const ended: string[] = [];
+  const listener = (event: { status: string }) => ended.push(event.status);
+  printerManager.on('print-ended', listener);
+
+  const p = printer();
+  p.report({ gcode_state: 'RUNNING', subtask_name: 'A', subtask_id: '901' });
+  p.report({ gcode_state: 'FINISH' });
+  p.report({ gcode_state: 'RUNNING', subtask_name: 'B', subtask_id: '902' });
+  p.report({ gcode_state: 'FAILED' });
+  p.stop();
+  printerManager.off('print-ended', listener);
+
+  assert.deepEqual(ended, ['finished', 'failed']);
+});
+
 test('ein Fehler in der Druckhistorie lässt Status und Prozess in Ruhe', () => {
   const p = printer();
   p.report({ gcode_state: 'RUNNING', subtask_name: 'Erster', subtask_id: '444' });
