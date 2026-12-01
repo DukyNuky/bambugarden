@@ -195,6 +195,63 @@ export function titleFromFilename(name: string): string {
   );
 }
 
+const MODEL_EXTENSION = /\.(stl|3mf|obj|step|stp|glb|gltf|amf|ply|f3d|scad|gcode)$/i;
+
+/**
+ * Bambu Studio benennt Druckaufträge nach den Objekten auf der Platte:
+ * „Würfel + Würfel + Würfel“ oder „Deckel.stl + Unterteil“. Daraus wird ein
+ * lesbarer Titel — Dateiendungen weg, doppelte Teile nur einmal, und der
+ * gemeinsame Anfang mehrerer Teile steht nur beim ersten
+ * („Case Deckel + Case Unterteil“ → „Case Deckel + Unterteil“).
+ */
+export function tidyTaskTitle(raw: string): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const piece of raw.split(/\s+\+\s+/)) {
+    const clean = piece.trim().replace(MODEL_EXTENSION, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean || seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    parts.push(clean);
+  }
+  if (parts.length === 0) return raw.trim();
+
+  const firstWords = parts[0].split(' ');
+  const shortened = parts.map((part, index) => {
+    if (index === 0) return part;
+    const words = part.split(' ');
+    let shared = 0;
+    while (shared < words.length - 1 && shared < firstWords.length && words[shared] === firstWords[shared]) shared++;
+    return words.slice(shared).join(' ');
+  });
+  return shortened.join(' + ');
+}
+
+/**
+ * Titel älterer Archiv-Modelle nachträglich glätten. Angefasst wird nur, was
+ * noch genau so heißt wie der Druckauftrag — von Hand vergebene Titel bleiben.
+ */
+export function tidyArchivedTitles(): number {
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.title, group_concat(p.task_name, char(31)) AS tasks
+         FROM models m JOIN prints p ON p.model_id = m.id
+        GROUP BY m.id`,
+    )
+    .all() as { id: number; title: string; tasks: string }[];
+  const update = db.prepare('UPDATE models SET title = ? WHERE id = ?');
+  let changed = 0;
+  for (const row of rows) {
+    const automatic = row.tasks.split('\u001f').some((task) => titleFromFilename(task) === row.title);
+    if (!automatic) continue;
+    const next = tidyTaskTitle(row.title);
+    if (next && next !== row.title) {
+      update.run(next, row.id);
+      changed++;
+    }
+  }
+  return changed;
+}
+
 /** Prüft, ob ein Puffer eine lesbare STL- oder 3MF-Datei ist. */
 export function isPrintableFile(name: string, data: Buffer): boolean {
   if (/\.stl$/i.test(name)) {
@@ -302,7 +359,7 @@ export function archivePrinted(
   options: { taskName: string; tag: string; userId?: number | null },
 ): Promise<{ id: number; fileId: number }> {
   return archiveFile(buffer, name, {
-    fallbackTitle: titleFromFilename(options.taskName),
+    fallbackTitle: tidyTaskTitle(titleFromFilename(options.taskName)),
     tag: options.tag,
     userId: options.userId ?? null,
     joinSameName: true,

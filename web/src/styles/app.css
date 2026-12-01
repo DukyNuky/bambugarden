@@ -2756,3 +2756,342 @@ label {
   gap: 6px;
   padding-right: 4px;
 }
+
+/* ---------- Filter in der Bibliothek ---------- */
+
+.filter {
+  position: relative;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-muted);
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.filter-chip:hover,
+.filter-chip.open {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.filter-chip.on {
+  background: var(--accent-dim);
+  border-color: rgba(0, 174, 66, 0.4);
+  color: var(--accent);
+}
+
+.filter-chip-main,
+.filter-solo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px 7px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filter-solo {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-muted);
+}
+
+.filter-chip-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 5px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 174, 66, 0.16);
+  color: inherit;
+  cursor: pointer;
+}
+
+.filter-chip-clear:hover {
+  background: rgba(0, 174, 66, 0.3);
+}
+
+.filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 290px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-option:hover {
+  background: var(--panel-hover);
+}
+
+.filter-option.on {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.filter-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #85858e;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.filter-option.on .filter-radio {
+  border-color: var(--accent);
+}
+
+.filter-option.on .filter-radio::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.filter-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  font-weight: 500;
+}
+
+.filter-option-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.filter-option-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-menu-foot {
+  margin: 4px 4px 2px;
+  padding: 8px 6px 2px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--accent-hover);
+}
+
+/* Sammlung oben links auf der Kachel; rechts liegen die Kachelknöpfe. */
+.collection-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 124px);
+  min-width: 0;
+  padding: 3px 9px 3px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.collection-badge:hover {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.collection-badge-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.collection-badge-icon svg {
+  fill: currentColor;
+}
+
+.collection-badge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collection-badge-more {
+  color: #c9c9cf;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* ---------- Neuigkeiten ---------- */
+
+.version-news {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.version-news:hover {
+  color: var(--accent);
+  border-color: rgba(0, 174, 66, 0.4);
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.release + .release {
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+
+.release-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.release-version {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.release-current {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.release-title {
+  font-size: 16px;
+  margin: 4px 0 12px;
+}
+
+.release-group + .release-group {
+  margin-top: 14px;
+}
+
+.release-group-label {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 8px;
+}
+
+.release-group-label.neu {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.release-group-label.geaendert {
+  background: rgba(74, 158, 255, 0.14);
+  color: var(--info);
+}
+
+.release-group-label.behoben {
+  background: rgba(240, 160, 44, 0.14);
+  color: var(--warn);
+}
+
+.release-item {
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.release-item + .release-item {
+  margin-top: 6px;
+}
+
+.release-item-title {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.release-item-text {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin-top: 2px;
+  line-height: 1.5;
+}

@@ -1,21 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   IconClose,
   IconDownload,
   IconFolder,
   IconLibrary,
+  IconLink,
   IconPlus,
+  IconPrinter,
   IconRefresh,
   IconSearch,
   IconSlice,
   IconStar,
   IconTrash,
 } from '../components/Icons';
+import FilterMenu from '../components/FilterMenu';
 import HelperDialog from '../components/HelperDialog';
 import ShareDialog from '../components/ShareDialog';
 import UploadDialog from '../components/UploadDialog';
-import { api, type ModelSummary } from '../lib/api';
+import { api, type Collection, type ModelSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { getOpenMode, openPrintFile, type ShareLink } from '../lib/bambu';
 import { DRAG_MODEL_MIME, useCollections } from '../lib/collections';
@@ -27,6 +30,7 @@ function ModelCard({
   canDelete,
   busy,
   activeCollectionId,
+  badge,
   onToggleFavorite,
   onDelete,
   onOpenInStudio,
@@ -36,6 +40,8 @@ function ModelCard({
   canDelete: boolean;
   busy: boolean;
   activeCollectionId: number | null;
+  /** Sammlungen, in denen das Model (außer der gerade offenen) liegt — sortiert. */
+  badge: Collection[];
   onToggleFavorite: (id: number) => void;
   onDelete: (model: ModelSummary) => void;
   onOpenInStudio: (model: ModelSummary) => void;
@@ -75,6 +81,24 @@ function ModelCard({
           <img src={`/api/thumbs/${model.thumb}`} alt="" loading="lazy" draggable={false} />
         ) : (
           <IconLibrary size={34} className="model-thumb-empty" />
+        )}
+
+        {badge.length > 0 && (
+          <button
+            type="button"
+            className="collection-badge"
+            title={`Sammlung: ${badge.map((c) => c.name).join(', ')} — öffnen`}
+            onClick={(event) => {
+              event.stopPropagation();
+              navigate(`/bibliothek?sammlung=${badge[0].id}`);
+            }}
+          >
+            <span className="collection-badge-icon" style={{ color: badge[0].color }}>
+              <IconFolder size={12} />
+            </span>
+            <span className="collection-badge-name">{badge[0].name}</span>
+            {badge.length > 1 && <span className="collection-badge-more">+{badge.length - 1}</span>}
+          </button>
         )}
 
         <div className="card-actions">
@@ -180,13 +204,41 @@ function ModelCard({
   );
 }
 
+const SORTS = ['recent', 'oldest', 'title', 'prints'] as const;
+const IN_COLLECTIONS = ['alle', 'ohne', 'mit'] as const;
+const PRINTED = ['alle', 'ja', 'nein'] as const;
+const SOURCES = ['alle', 'makerworld', 'eigene'] as const;
+
+type ClientFilters = {
+  inCollections: (typeof IN_COLLECTIONS)[number];
+  printed: (typeof PRINTED)[number];
+  source: (typeof SOURCES)[number];
+};
+
+function readParam<T extends string>(params: URLSearchParams, key: string, allowed: readonly T[], fallback: T): T {
+  const value = params.get(key);
+  return allowed.includes(value as T) ? (value as T) : fallback;
+}
+
+/**
+ * Sammlung, Druckstand und Quelle filtert die Seite selbst: Die Liste ist ohnehin
+ * vollständig geladen, so kosten Umschalten und die Zahlen im Menü keine Anfrage.
+ */
+function matches(model: ModelSummary, filters: ClientFilters): boolean {
+  const inSome = (model.collection_ids ?? []).length > 0;
+  if (filters.inCollections === 'ohne' && inSome) return false;
+  if (filters.inCollections === 'mit' && !inSome) return false;
+  if (filters.printed === 'ja' && model.print_count === 0) return false;
+  if (filters.printed === 'nein' && model.print_count > 0) return false;
+  if (filters.source === 'makerworld' && !model.from_makerworld) return false;
+  if (filters.source === 'eigene' && model.from_makerworld) return false;
+  return true;
+}
+
 export default function LibraryPage() {
   const [models, setModels] = useState<ModelSummary[]>([]);
   const [tags, setTags] = useState<{ name: string; count: number }[]>([]);
   const [search, setSearch] = useState('');
-  const [activeTag, setActiveTag] = useState('');
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
-  const [sort, setSort] = useState('recent');
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [share, setShare] = useState<ShareLink | null>(null);
@@ -196,7 +248,7 @@ export default function LibraryPage() {
   const [busyFile, setBusyFile] = useState<number | null>(null);
   const [error, setError] = useState('');
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
   const { collections, revision, removeModel, renameCollection } = useCollections();
@@ -206,6 +258,33 @@ export default function LibraryPage() {
   const activeCollection = activeCollectionId
     ? collections.find((c) => c.id === activeCollectionId) ?? null
     : null;
+
+  // Filter und Sortierung stehen in der Adresszeile: Zurück und Lesezeichen behalten sie.
+  const activeTag = searchParams.get('tag') ?? '';
+  const onlyFavorites = searchParams.get('favoriten') === '1';
+  const sort = readParam(searchParams, 'sortierung', SORTS, 'recent');
+  // In einer Sammlung ist „ohne Sammlung“ sinnlos — dort gilt der Filter nicht.
+  const inCollections = activeCollectionId ? 'alle' : readParam(searchParams, 'sammlungen', IN_COLLECTIONS, 'alle');
+  const printed = readParam(searchParams, 'gedruckt', PRINTED, 'alle');
+  const source = readParam(searchParams, 'quelle', SOURCES, 'alle');
+
+  const setParam = useCallback(
+    (key: string, value: string | null) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setActiveTag = (tag: string) => setParam('tag', tag || null);
+  const setOnlyFavorites = (on: boolean) => setParam('favoriten', on ? '1' : null);
+  const setSort = (value: string) => setParam('sortierung', value === 'recent' ? null : value);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams();
@@ -231,6 +310,36 @@ export default function LibraryPage() {
     }, 220);
     return () => clearTimeout(timer);
   }, [load]);
+
+  const filters: ClientFilters = { inCollections, printed, source };
+  const shown = useMemo(() => models.filter((model) => matches(model, filters)), [models, inCollections, printed, source]);
+  const countWith = (patch: Partial<ClientFilters>) =>
+    models.filter((model) => matches(model, { ...filters, ...patch })).length;
+  const clientFiltered = inCollections !== 'alle' || printed !== 'alle' || source !== 'alle';
+  const anyFilter = clientFiltered || Boolean(search.trim() || activeTag || onlyFavorites);
+
+  const collectionById = useMemo(() => new Map(collections.map((c) => [c.id, c])), [collections]);
+  const badgeOf = (model: ModelSummary): Collection[] =>
+    (model.collection_ids ?? [])
+      .filter((id) => id !== activeCollectionId)
+      .map((id) => collectionById.get(id))
+      .filter((c): c is Collection => Boolean(c))
+      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+
+  function resetFilters() {
+    setSearch('');
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams();
+        const collection = current.get('sammlung');
+        if (collection) next.set('sammlung', collection);
+        const sortValue = current.get('sortierung');
+        if (sortValue) next.set('sortierung', sortValue);
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   async function toggleFavorite(id: number) {
     const result = await api.post<{ favorite: boolean }>(`/api/models/${id}/favorite`);
@@ -316,10 +425,28 @@ export default function LibraryPage() {
               'Bibliothek'
             )}
           </h1>
-          <div className="page-sub">
-            {models.length} Model{models.length === 1 ? '' : 'e'}
-            {activeTag && ` mit Tag „${activeTag}“`}
-            {activeCollection && ' · Modelle per Drag & Drop in andere Sammlungen verschieben'}
+          <div className="page-sub row row-wrap" style={{ gap: 6 }}>
+            <span>
+              {clientFiltered
+                ? `${shown.length} von ${models.length} Modell${models.length === 1 ? '' : 'en'}`
+                : `${models.length} Model${models.length === 1 ? '' : 'e'}`}
+              {activeTag && ` mit Tag „${activeTag}“`}
+            </span>
+            {anyFilter && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" className="link-button" onClick={resetFilters}>
+                  Filter zurücksetzen
+                </button>
+              </>
+            )}
+            {inCollections === 'ohne' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Zum Einsortieren ein Model links auf eine Sammlung ziehen</span>
+              </>
+            )}
+            {activeCollection && <span>· Modelle per Drag & Drop in andere Sammlungen verschieben</span>}
           </div>
         </div>
         <div className="row" style={{ gap: 8 }}>
@@ -346,19 +473,95 @@ export default function LibraryPage() {
             placeholder="Nach Titel, Beschreibung oder Designer suchen …"
           />
         </div>
+        {!activeCollectionId && (
+          <FilterMenu
+            icon={<IconFolder size={14} />}
+            label="Sammlung"
+            value={inCollections}
+            neutral="alle"
+            onChange={(value) => setParam('sammlungen', value === 'alle' ? null : value)}
+            options={[
+              { value: 'alle', label: 'Alle Modelle', count: countWith({ inCollections: 'alle' }) },
+              {
+                value: 'ohne',
+                label: 'Ohne Sammlung',
+                hint: 'nur, was noch nicht einsortiert ist',
+                count: countWith({ inCollections: 'ohne' }),
+              },
+              {
+                value: 'mit',
+                label: 'In einer Sammlung',
+                hint: 'nur bereits einsortierte Modelle',
+                count: countWith({ inCollections: 'mit' }),
+              },
+            ]}
+            footer="Auf jeder Kachel zeigt ein Abzeichen oben links, in welcher Sammlung das Model liegt."
+          />
+        )}
+        <FilterMenu
+          icon={<IconPrinter size={14} />}
+          label="Gedruckt"
+          value={printed}
+          neutral="alle"
+          onChange={(value) => setParam('gedruckt', value === 'alle' ? null : value)}
+          options={[
+            { value: 'alle', label: 'Egal', count: countWith({ printed: 'alle' }) },
+            {
+              value: 'ja',
+              label: 'Schon gedruckt',
+              hint: 'mindestens ein fertiger Druck',
+              count: countWith({ printed: 'ja' }),
+            },
+            {
+              value: 'nein',
+              label: 'Noch nie gedruckt',
+              hint: 'liegt bisher nur in der Bibliothek',
+              count: countWith({ printed: 'nein' }),
+            },
+          ]}
+        />
+        <FilterMenu
+          icon={<IconLink size={14} />}
+          label="Quelle"
+          value={source}
+          neutral="alle"
+          onChange={(value) => setParam('quelle', value === 'alle' ? null : value)}
+          options={[
+            { value: 'alle', label: 'Alle Quellen', count: countWith({ source: 'alle' }) },
+            {
+              value: 'makerworld',
+              label: 'MakerWorld',
+              hint: 'Datei oder Link von MakerWorld',
+              count: countWith({ source: 'makerworld' }),
+            },
+            {
+              value: 'eigene',
+              label: 'Eigene Dateien',
+              hint: 'selbst konstruiert oder hochgeladen',
+              count: countWith({ source: 'eigene' }),
+            },
+          ]}
+        />
         <button
-          className={`chip${onlyFavorites ? ' on' : ''}`}
-          style={{ padding: '6px 12px' }}
-          onClick={() => setOnlyFavorites((v) => !v)}
+          type="button"
+          className={`filter-chip filter-solo${onlyFavorites ? ' on' : ''}`}
+          onClick={() => setOnlyFavorites(!onlyFavorites)}
+          aria-pressed={onlyFavorites}
         >
-          <IconStar size={12} filled={onlyFavorites} />
+          <IconStar size={13} filled={onlyFavorites} />
           Favoriten
         </button>
         <span className="spacer" />
-        <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ width: 'auto' }}>
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+          style={{ width: 'auto' }}
+          aria-label="Sortierung"
+        >
           <option value="recent">Zuletzt geändert</option>
           <option value="oldest">Älteste zuerst</option>
           <option value="title">Titel A–Z</option>
+          <option value="prints">Am häufigsten gedruckt</option>
         </select>
       </div>
 
@@ -382,19 +585,19 @@ export default function LibraryPage() {
 
       {loading ? (
         <div className="empty">Lade Bibliothek …</div>
-      ) : models.length === 0 ? (
+      ) : shown.length === 0 ? (
         <div className="empty">
           <IconLibrary size={44} className="empty-icon" />
           <div style={{ fontWeight: 600, color: 'var(--text-muted)' }}>
-            {search || activeTag || onlyFavorites
+            {anyFilter
               ? 'Nichts gefunden'
               : activeCollection
                 ? `Sammlung „${activeCollection.name}“ ist noch leer`
                 : 'Noch nichts in der Bibliothek'}
           </div>
           <div style={{ fontSize: 13, marginTop: 4 }}>
-            {search || activeTag || onlyFavorites
-              ? 'Filter anpassen oder Suche zurücksetzen.'
+            {anyFilter
+              ? 'Filter anpassen oder zurücksetzen.'
               : activeCollection
                 ? 'Ziehe Modelle aus „Alle Modelle“ per Drag & Drop links auf diese Sammlung.'
                 : 'Lade deine erste STL oder 3MF hoch.'}
@@ -402,13 +605,14 @@ export default function LibraryPage() {
         </div>
       ) : (
         <div className="grid-models">
-          {models.map((model) => (
+          {shown.map((model) => (
             <ModelCard
               key={model.id}
               model={model}
               canDelete={user?.role === 'admin' || model.created_by === user?.id}
               busy={busyFile !== null && busyFile === model.open_file_id}
               activeCollectionId={activeCollectionId}
+              badge={badgeOf(model)}
               onToggleFavorite={toggleFavorite}
               onDelete={remove}
               onOpenInStudio={openInStudio}

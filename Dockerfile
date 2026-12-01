@@ -59,6 +59,8 @@ COPY --from=proddeps /app/node_modules ./node_modules
 COPY --from=build /app/server/dist ./dist
 COPY --from=build /app/web/dist ./public
 COPY --from=build /app/build-info.json ./build-info.json
+# Neuigkeiten, die die Oberfläche nach einem Update zeigt.
+COPY CHANGELOG.md ./CHANGELOG.md
 # Helfer für den Desktop: wird als Quelltext ausgeliefert, nicht ausgeführt.
 COPY helper ./helper
 COPY server/package.json ./package.json

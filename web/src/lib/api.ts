@@ -96,6 +96,10 @@ export type ModelSummary = {
   print_count: number;
   open_file_id: number | null;
   tags: string[];
+  /** Sammlungen, in denen das Model liegt. */
+  collection_ids: number[];
+  /** 1, wenn eine Datei oder der Link von MakerWorld stammt. */
+  from_makerworld: number;
 };
 
 export type StoredFileMeta = {

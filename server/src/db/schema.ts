@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   display_name  TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'user',   -- 'admin' | 'user'
+  changelog_seen TEXT,                          -- zuletzt gesehene Version der Neuigkeiten
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

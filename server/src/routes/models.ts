@@ -99,7 +99,13 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
         if (favorites === '1') where.push('fav.model_id IS NOT NULL');
 
         const order =
-          sort === 'title' ? 'm.title COLLATE NOCASE ASC' : sort === 'oldest' ? 'm.created_at ASC' : 'm.updated_at DESC';
+          sort === 'title'
+            ? 'm.title COLLATE NOCASE ASC'
+            : sort === 'oldest'
+              ? 'm.created_at ASC'
+              : sort === 'prints'
+                ? 'print_count DESC, m.updated_at DESC'
+                : 'm.updated_at DESC';
 
         const models = db
           .prepare(
@@ -110,6 +116,13 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
                     (SELECT COUNT(*) FROM files f WHERE f.model_id = m.id) AS file_count,
                     (SELECT COUNT(*) FROM files f WHERE f.model_id = m.id AND f.kind = '3mf') AS print_ready,
                     (SELECT COUNT(*) FROM prints p WHERE p.model_id = m.id AND p.status = 'finished') AS print_count,
+                    -- Für Sammlungs-Abzeichen und den Filter „ohne Sammlung“.
+                    (SELECT json_group_array(cm.collection_id) FROM collection_models cm
+                      WHERE cm.model_id = m.id) AS collection_ids,
+                    -- Herkunft für den Filter „Quelle“: Datei mit MakerWorld-Steckbrief oder MakerWorld-Link.
+                    (EXISTS (SELECT 1 FROM files f WHERE f.model_id = m.id AND f.kind = '3mf'
+                              AND json_type(f.meta, '$.makerworld') = 'object')
+                      OR COALESCE(m.source_url, '') LIKE '%makerworld.com%') AS from_makerworld,
                     -- Datei, die "In Bambu Studio öffnen" aus der Übersicht nimmt:
                     -- fertig geslicte 3MF vor G-Code vor roher STL.
                     (SELECT f.id FROM files f
@@ -124,7 +137,10 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
           )
           .all(...params) as any[];
 
-        for (const model of models) model.tags = tagsOf(model.id);
+        for (const model of models) {
+          model.tags = tagsOf(model.id);
+          model.collection_ids = JSON.parse(model.collection_ids ?? '[]');
+        }
         return { models };
       },
     );

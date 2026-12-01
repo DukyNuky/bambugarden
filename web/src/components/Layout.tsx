@@ -8,6 +8,7 @@ import {
   type DraggedModel,
 } from '../lib/collections';
 import { initials, stateLabel } from '../lib/format';
+import { ChangelogProvider } from '../lib/changelog';
 import { LiveProvider, useLive } from '../lib/live';
 import { ToastProvider, useToast } from '../lib/toast';
 import {
@@ -321,6 +322,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <LiveProvider>
       <ToastProvider>
         <CollectionsProvider>
+          <ChangelogProvider>
           <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
             <Sidebar />
             <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
@@ -344,6 +346,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <main className="content">{children}</main>
             </div>
           </div>
+          </ChangelogProvider>
         </CollectionsProvider>
       </ToastProvider>
     </LiveProvider>

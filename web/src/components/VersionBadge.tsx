@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type VersionInfo } from '../lib/api';
+import { useChangelog } from '../lib/changelog';
 import { formatDuration } from '../lib/format';
+import { IconSparkle } from './Icons';
 
 function formatTimestamp(value: string): string {
   // 'Entwicklungsmodus' und 'unbekannt' sind keine Zeitstempel.
@@ -33,6 +35,7 @@ export function useVersion(): VersionInfo | null {
 /** Kompakte Zeile für die Seitenleiste. */
 export function VersionLine() {
   const info = useVersion();
+  const changelog = useChangelog();
   if (!info) return null;
 
   return (
@@ -41,8 +44,21 @@ export function VersionLine() {
       style={{ fontSize: 10.5, padding: '6px 8px 0', lineHeight: 1.5 }}
       title={`Commit ${info.commit} · gebaut ${formatTimestamp(info.buildTime)} · gestartet ${formatTimestamp(info.startedAt)}`}
     >
-      <div>
-        v{info.version} · <span className="mono" style={{ fontSize: 10.5 }}>{info.commit}</span>
+      <div className="row" style={{ gap: 6 }}>
+        <span>
+          v{info.version} · <span className="mono" style={{ fontSize: 10.5 }}>{info.commit}</span>
+        </span>
+        {changelog && (
+          <button
+            type="button"
+            className="version-news"
+            onClick={changelog.open}
+            title="Was ist neu in dieser und früheren Versionen?"
+          >
+            <IconSparkle size={11} />
+            Neuigkeiten
+          </button>
+        )}
       </div>
       <div>Start {formatTimestamp(info.startedAt)}</div>
     </div>
@@ -52,6 +68,7 @@ export function VersionLine() {
 /** Ausführliche Darstellung für die Einstellungen. */
 export function VersionPanel() {
   const info = useVersion();
+  const changelog = useChangelog();
 
   const rows: [string, string][] = info
     ? [
@@ -89,6 +106,13 @@ export function VersionPanel() {
             wann er zuletzt hochgefahren ist. Stimmt der Commit nicht mit dem Stand im Repository
             überein, hat Portainer das Image nicht neu gebaut.
           </div>
+
+          {changelog && (
+            <button className="btn btn-sm" style={{ marginTop: 12 }} onClick={changelog.open}>
+              <IconSparkle size={13} />
+              Neuigkeiten anzeigen
+            </button>
+          )}
 
           <div className="faint" style={{ fontSize: 11.5, marginTop: 8 }}>
             Auch ohne Anmeldung abfragbar unter <span className="mono">/api/health</span>.

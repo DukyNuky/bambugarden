@@ -21,6 +21,8 @@ function addColumnIfMissing(table: string, column: string, definition: string): 
 }
 
 addColumnIfMissing('printers', 'cloud_uid', 'TEXT');
+// Letzte Version, deren Neuigkeiten der Benutzer gesehen hat.
+addColumnIfMissing('users', 'changelog_seen', 'TEXT');
 
 const CURRENT_VERSION = 3;
 const version = db.pragma('user_version', { simple: true }) as number;

@@ -8,6 +8,7 @@ import Fastify from 'fastify';
 import { config } from './config.js';
 import { db } from './db/index.js';
 import { hashPassword } from './lib/auth.js';
+import { tidyArchivedTitles } from './lib/library.js';
 import { pruneMeshCache } from './lib/storage.js';
 import { backfillMakerworld } from './lib/variants.js';
 import { startPrintArchive, stopPrintArchive } from './printer/archive.js';
@@ -15,6 +16,7 @@ import { printerManager } from './printer/manager.js';
 import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
+import { changelogRoutes } from './routes/changelog.js';
 import { collectionRoutes } from './routes/collections.js';
 import { extensionRoutes } from './routes/extension.js';
 import { helperRoutes } from './routes/helper.js';
@@ -98,6 +100,7 @@ async function main(): Promise<void> {
   await app.register(helperRoutes);
   await app.register(extensionRoutes);
   await app.register(collectionRoutes);
+  await app.register(changelogRoutes);
 
   // Bewusst ohne Anmeldung erreichbar: so lässt sich von außen (Portainer,
   // Uptime-Monitor, curl) prüfen, welcher Stand gerade läuft.
@@ -149,6 +152,13 @@ async function main(): Promise<void> {
     `BambuGarden ${buildInfo.version} (${buildInfo.commit}, gebaut ${buildInfo.buildTime}) ` +
       `läuft auf http://${config.host}:${config.port}`,
   );
+
+  try {
+    const tidied = tidyArchivedTitles();
+    if (tidied > 0) app.log.info(`Titel aus Druckaufträgen geglättet: ${tidied}`);
+  } catch (error) {
+    app.log.warn({ err: error }, 'Titel konnten nicht geglättet werden');
+  }
 
   // MakerWorld-Kennungen älterer 3MFs einmalig nachtragen — erst nach dem Start,
   // damit der Server derweil schon antwortet.
