@@ -1,9 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Printer, type PrintRecord, type SdFile } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { useToast } from '../lib/toast';
 import { IconCheck, IconImport, IconRefresh, IconSearch } from './Icons';
 import Modal from './Modal';
+
+/** Antwort der Dateiliste: Sie wird auf dem Server im Hintergrund gelesen. */
+type SdListing = { files: SdFile[]; at: number | null; loading: boolean; error: string | null };
+
+type CatchUpStatus = {
+  running: boolean;
+  total: number;
+  done: number;
+  linked: number;
+  skipped: number;
+  failed: number;
+  note: string | null;
+};
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default function SdCardDialog({
   printer,
@@ -32,26 +47,69 @@ export default function SdCardDialog({
       : '',
   );
   const [importing, setImporting] = useState<string | null>(null);
-  const [catchUp, setCatchUp] = useState<{ running: boolean; linked: number; skipped: number; failed: number } | null>(
-    null,
+  const [catchUp, setCatchUp] = useState<CatchUpStatus | null>(null);
+
+  // Nachfrage-Schleifen enden, sobald der Dialog zu ist.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+
+  /**
+   * Ein voller Cache braucht auf dem Drucker über eine halbe Minute. Der Server
+   * antwortet nach spätestens 20 Sekunden mit `loading`; dann wird nachgefragt.
+   */
+  const loadFiles = useCallback(
+    async (refresh = false) => {
+      setLoading(true);
+      setError('');
+      try {
+        const base = `/api/printers/${printer.id}/sd-files`;
+        let data = await api.get<SdListing>(refresh ? `${base}?refresh=1` : base);
+        setFiles(data.files);
+        while (data.loading && open.current) {
+          data = await api.get<SdListing>(base);
+          setFiles(data.files);
+        }
+        if (data.error) setError(data.error);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [printer.id],
   );
 
-  const loadFiles = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await api.get<{ files: SdFile[] }>(`/api/printers/${printer.id}/sd-files`);
-      setFiles(data.files);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [printer.id]);
+  /** Stand eines laufenden Nachhol-Durchgangs verfolgen, bis er fertig ist. */
+  const followCatchUp = useCallback(
+    async (first: CatchUpStatus) => {
+      let status = first;
+      setCatchUp(status);
+      while (status.running && open.current) {
+        await pause(2000);
+        status = await api.get<CatchUpStatus>(`/api/printers/${printer.id}/archive-missing`);
+        setCatchUp(status);
+      }
+      return status;
+    },
+    [printer.id],
+  );
 
   useEffect(() => {
-    if (hasAccess) void loadFiles();
-  }, [hasAccess, loadFiles]);
+    if (!hasAccess) return;
+    void loadFiles();
+    // Läuft vom letzten Öffnen noch ein Nachholen, gleich wieder anzeigen.
+    api
+      .get<CatchUpStatus>(`/api/printers/${printer.id}/archive-missing`)
+      .then((status) => {
+        if (status.running) void followCatchUp(status);
+      })
+      .catch(() => undefined);
+  }, [hasAccess, loadFiles, followCatchUp, printer.id]);
 
   async function saveCreds(event: React.FormEvent) {
     event.preventDefault();
@@ -76,11 +134,14 @@ export default function SdCardDialog({
     setImporting(file.path);
     setError('');
     try {
-      await api.post(`/api/printers/${printer.id}/sd-import`, {
-        path: file.path,
-        modelId: linkToPrint?.model_id ?? null,
-        printId: linkToPrint?.id ?? null,
-      });
+      // Große Dateien brauchen bei ~150 KB/s Minuten: Der Server meldet dann
+      // `pending`, und dieselbe Anfrage fragt erneut nach.
+      const body = { path: file.path, modelId: linkToPrint?.model_id ?? null, printId: linkToPrint?.id ?? null };
+      let result = await api.post<{ pending?: boolean }>(`/api/printers/${printer.id}/sd-import`, body);
+      while (result.pending && open.current) {
+        result = await api.post<{ pending?: boolean }>(`/api/printers/${printer.id}/sd-import`, body);
+      }
+      if (result.pending) return;
       setFiles((prev) => prev.map((f) => (f.path === file.path ? { ...f, inLibrary: true } : f)));
       toast(
         file.kind === 'gcode'
@@ -97,36 +158,22 @@ export default function SdCardDialog({
     }
   }
 
-  /** Ältere, noch nicht verknüpfte Drucke portionsweise von der Karte holen. */
+  /** Ältere, noch nicht verknüpfte Drucke im Hintergrund von der Karte holen lassen. */
   async function catchUpPrints() {
-    const totals = { linked: 0, skipped: 0, failed: 0 };
-    setCatchUp({ running: true, ...totals });
     setError('');
     try {
-      let after = 0;
-      for (;;) {
-        const step = await api.post<{ linked: number; skipped: number; failed: number; lastId: number; more: boolean }>(
-          `/api/printers/${printer.id}/archive-missing`,
-          { after },
-        );
-        totals.linked += step.linked;
-        totals.skipped += step.skipped;
-        totals.failed += step.failed;
-        setCatchUp({ running: step.more, ...totals });
-        if (!step.more) break;
-        after = step.lastId;
-      }
+      const started = await api.post<CatchUpStatus>(`/api/printers/${printer.id}/archive-missing`);
+      const status = await followCatchUp(started);
+      if (status.running) return;
       toast(
-        totals.linked > 0
-          ? `${totals.linked} ältere Drucke gesichert und verknüpft`
+        status.linked > 0
+          ? `${status.linked} ältere Drucke gesichert und verknüpft`
           : 'Keine weiteren Drucke auf der SD-Karte gefunden',
-        totals.linked > 0 ? 'ok' : 'info',
+        status.linked > 0 ? 'ok' : 'info',
       );
       onUpdated();
-      void loadFiles();
     } catch (err) {
       setError((err as Error).message);
-      setCatchUp((prev) => (prev ? { ...prev, running: false } : null));
     }
   }
 
@@ -209,7 +256,7 @@ export default function SdCardDialog({
             <button className="chip" onClick={() => setFilter('all')} style={filter === 'all' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}>
               Alle ({files.length})
             </button>
-            <button className="btn btn-ghost btn-icon" onClick={loadFiles} disabled={loading} title="Neu laden">
+            <button className="btn btn-ghost btn-icon" onClick={() => loadFiles(true)} disabled={loading} title="Neu laden">
               <IconRefresh size={15} className={loading ? 'spin' : ''} />
             </button>
           </div>
@@ -225,10 +272,11 @@ export default function SdCardDialog({
                 sie mit dem Druck. Ältere Drucke lassen sich nachholen, solange ihre Datei noch auf der Karte liegt.
                 {catchUp && (
                   <div style={{ marginTop: 4, fontWeight: 600 }}>
-                    {catchUp.running ? 'Läuft … ' : 'Fertig: '}
+                    {catchUp.running ? `Läuft: ${catchUp.done} von ${catchUp.total} geprüft · ` : 'Fertig: '}
                     {catchUp.linked} gesichert
                     {catchUp.skipped > 0 && ` · ${catchUp.skipped} nicht auf der Karte oder Kalibrierung`}
                     {catchUp.failed > 0 && ` · ${catchUp.failed} fehlgeschlagen`}
+                    {catchUp.note && <div style={{ fontWeight: 400 }}>{catchUp.note}</div>}
                   </div>
                 )}
               </div>
@@ -239,8 +287,14 @@ export default function SdCardDialog({
             </div>
           )}
 
-          {loading ? (
-            <div className="empty">Lese SD-Karte von {printer.host} …</div>
+          {loading && files.length === 0 ? (
+            <div className="empty">
+              Lese SD-Karte von {printer.host} …
+              <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>
+                Der Drucker liefert die Liste langsam — bei vielen Dateien im Cache dauert das eine halbe
+                Minute oder länger.
+              </div>
+            </div>
           ) : visible.length === 0 ? (
             <div className="empty">Keine passenden Dateien gefunden.</div>
           ) : (

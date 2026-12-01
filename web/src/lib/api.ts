@@ -21,12 +21,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
+  let data: { error?: string } | null = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    // Kein JSON — meist die Fehlerseite eines Reverse-Proxys, etwa bei Zeitüberschreitung.
+    data = null;
+  }
 
   if (!response.ok) {
-    throw new ApiError(data?.error ?? `Fehler ${response.status}`, response.status);
+    throw new ApiError(data?.error ?? statusMessage(response.status), response.status);
   }
+  if (data === null) throw new ApiError('Unerwartete Antwort vom Server', response.status);
   return data as T;
+}
+
+function statusMessage(status: number): string {
+  if (status === 504) return 'Zeitüberschreitung: Der Server hat zu lange gebraucht (HTTP 504)';
+  if (status === 502 || status === 503) return `Server gerade nicht erreichbar (HTTP ${status})`;
+  return `Fehler ${status}`;
 }
 
 export const api = {

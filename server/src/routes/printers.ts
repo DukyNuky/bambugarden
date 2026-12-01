@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireAdmin, requireUser } from '../lib/auth.js';
 import { archivePrinted, ingest } from '../lib/library.js';
-import { archiveMissing } from '../printer/archive.js';
+import { catchUpStatus, startCatchUp } from '../printer/archive.js';
 import {
   cloudDevices,
   cloudLogin,
@@ -12,9 +12,68 @@ import {
   resolveMqttUsername,
   type CloudRegion,
 } from '../printer/cloud.js';
-import { downloadPrinterSdFile, listPrinterSdFiles } from '../printer/ftps.js';
+import { downloadPrinterSdFile } from '../printer/ftps.js';
 import { printerManager, type PrinterRow } from '../printer/manager.js';
+import { forgetSdListing, sdListing } from '../printer/sdListing.js';
 import { syncPrinterTasks } from '../printer/taskSync.js';
+
+type SdAccess = { row: PrinterRow; host: string; code: string };
+
+/** Drucker samt Zugangsdaten für die SD-Karte, oder warum es keinen Zugriff gibt. */
+function printerAccess(id: number): SdAccess | { error: string; status: number } {
+  const row = db.prepare('SELECT * FROM printers WHERE id = ?').get(id) as PrinterRow | undefined;
+  if (!row) return { error: 'Drucker nicht gefunden', status: 404 };
+  const host = row.host?.trim();
+  const code = row.access_code?.trim();
+  if (!host || !code) return { error: 'Lokale IP und Access-Code für SD-Karten-Zugriff fehlen', status: 400 };
+  return { row, host, code };
+}
+
+async function settledWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    promise.catch(() => undefined),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+type ImportResult = { ok: true; modelId: number; fileId: number | null };
+type ImportJob = { promise: Promise<ImportResult>; result?: ImportResult; error?: string };
+
+/** Laufende Sicherungen von der SD-Karte, je Drucker, Pfad und Ziel. */
+const imports = new Map<string, ImportJob>();
+
+async function importFromSd(
+  access: SdAccess,
+  remotePath: string,
+  targetModelId: number | null,
+  printId: number | null,
+  userId: number,
+): Promise<ImportResult> {
+  const name = remotePath.split('/').pop() || 'druck.gcode';
+  const maxBytes = Math.max(config.maxUploadMb * 1024 * 1024, 250 * 1024 * 1024);
+  const buffer = await downloadPrinterSdFile(access.host, access.code, remotePath, maxBytes);
+
+  let modelId: number;
+  let fileId: number | null;
+  if (targetModelId && db.prepare('SELECT 1 FROM models WHERE id = ?').get(targetModelId)) {
+    const stored = await ingest(targetModelId, userId, buffer, name);
+    modelId = targetModelId;
+    fileId = stored.id;
+  } else {
+    const archived = await archivePrinted(buffer, name, { taskName: name, tag: access.row.model || 'Drucker', userId });
+    modelId = archived.id;
+    fileId = archived.fileId;
+  }
+
+  if (printId) {
+    db.prepare('UPDATE prints SET model_id = ?, file_id = ? WHERE id = ?').run(modelId, fileId, printId);
+  }
+  return { ok: true, modelId, fileId };
+}
 
 /** Zugangsdaten dürfen die API nie verlassen. */
 function publicPrinter(row: PrinterRow) {
@@ -133,96 +192,98 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
       },
     );
 
-    /** Dateien auf der SD-Karte des Druckers per FTPS auflisten (funktioniert auch im Cloud-Modus). */
-    secured.get<{ Params: { id: string } }>('/api/printers/:id/sd-files', async (request, reply) => {
-      const row = db.prepare('SELECT * FROM printers WHERE id = ?').get(Number(request.params.id)) as
-        | PrinterRow
-        | undefined;
-      if (!row) return reply.code(404).send({ error: 'Drucker nicht gefunden' });
-      if (!row.host?.trim() || !row.access_code?.trim()) {
-        return reply.code(400).send({ error: 'Lokale IP und Access-Code für SD-Karten-Zugriff fehlen' });
-      }
-      try {
-        const files = await listPrinterSdFiles(row.host.trim(), row.access_code.trim());
+    /**
+     * Dateien auf der SD-Karte (funktioniert auch im Cloud-Modus). Ein voller
+     * Cache braucht über eine halbe Minute; ist die Liste nicht rechtzeitig da,
+     * kommt `loading: true`, und die Oberfläche fragt erneut.
+     */
+    secured.get<{ Params: { id: string }; Querystring: { refresh?: string } }>(
+      '/api/printers/:id/sd-files',
+      async (request, reply) => {
+        const access = printerAccess(Number(request.params.id));
+        if ('error' in access) return reply.code(access.status).send({ error: access.error });
+
+        const listing = await sdListing(access.row.id, access, { refresh: request.query.refresh === '1' });
+        if (!listing.loading && listing.error && listing.files.length === 0) {
+          return reply.code(502).send({ error: listing.error });
+        }
         const existingNames = new Set(
           (db.prepare('SELECT LOWER(orig_name) AS n FROM files').all() as { n: string }[]).map((r) => r.n),
         );
         return {
-          files: files.map((f) => ({ ...f, inLibrary: existingNames.has(f.name.toLowerCase()) })),
+          ...listing,
+          files: listing.files.map((f) => ({ ...f, inLibrary: existingNames.has(f.name.toLowerCase()) })),
         };
-      } catch (err) {
-        return reply.code(502).send({ error: (err as Error).message });
-      }
-    });
+      },
+    );
 
-    /** Datei von der Drucker-SD-Karte herunterladen und (als .3mf oder gzip-.gcode) archivieren. */
+    /**
+     * Datei von der SD-Karte sichern (als .3mf oder gzip-.gcode). Große Dateien
+     * brauchen bei ~150 KB/s Minuten: Ist der Job nach 20 Sekunden nicht fertig,
+     * kommt 202 `{ pending: true }`, und dieselbe Anfrage fragt erneut nach.
+     */
     secured.post<{
       Params: { id: string };
       Body: { path?: string; modelId?: number | null; printId?: number | null };
     }>('/api/printers/:id/sd-import', async (request, reply) => {
-      const row = db.prepare('SELECT * FROM printers WHERE id = ?').get(Number(request.params.id)) as
-        | PrinterRow
-        | undefined;
-      if (!row) return reply.code(404).send({ error: 'Drucker nicht gefunden' });
-      if (!row.host?.trim() || !row.access_code?.trim()) {
-        return reply.code(400).send({ error: 'Lokale IP und Access-Code für SD-Karten-Zugriff fehlen' });
-      }
+      const access = printerAccess(Number(request.params.id));
+      if ('error' in access) return reply.code(access.status).send({ error: access.error });
       const remotePath = String(request.body?.path ?? '').trim();
       if (!remotePath) return reply.code(400).send({ error: 'Dateipfad erforderlich' });
 
-      const name = remotePath.split('/').pop() || 'druck.gcode';
-      const maxBytes = Math.max(config.maxUploadMb * 1024 * 1024, 250 * 1024 * 1024);
-
-      let buffer: Buffer;
-      try {
-        buffer = await downloadPrinterSdFile(row.host.trim(), row.access_code.trim(), remotePath, maxBytes);
-      } catch (err) {
-        return reply.code(502).send({ error: (err as Error).message });
-      }
-
       const targetModelId = request.body?.modelId ? Number(request.body.modelId) : null;
-      let modelId: number;
-      let fileId: number | null = null;
+      const printId = request.body?.printId ? Number(request.body.printId) : null;
+      const key = [access.row.id, remotePath, targetModelId ?? '', printId ?? ''].join('|');
 
-      if (targetModelId && db.prepare('SELECT 1 FROM models WHERE id = ?').get(targetModelId)) {
-        const stored = await ingest(targetModelId, request.user!.id, buffer, name);
-        modelId = targetModelId;
-        fileId = stored.id;
-      } else {
-        const archived = await archivePrinted(buffer, name, {
-          taskName: name,
-          tag: row.model || 'Drucker',
-          userId: request.user!.id,
-        });
-        modelId = archived.id;
-        fileId = archived.fileId;
-      }
-
-      if (request.body?.printId) {
-        db.prepare('UPDATE prints SET model_id = ?, file_id = ? WHERE id = ?').run(
-          modelId,
-          fileId,
-          Number(request.body.printId),
+      let job = imports.get(key);
+      if (!job) {
+        const created: ImportJob = {
+          promise: importFromSd(access, remotePath, targetModelId, printId, request.user!.id),
+        };
+        created.promise.then(
+          (result) => (created.result = result),
+          (error: Error) => (created.error = error.message),
         );
+        // Holt niemand das Ergebnis ab, verschwindet der Job trotzdem irgendwann.
+        void created.promise.catch(() => undefined).finally(() => setTimeout(() => imports.delete(key), 15 * 60_000).unref());
+        imports.set(key, created);
+        job = created;
       }
 
-      return { ok: true, modelId, fileId };
+      await settledWithin(job.promise, 20_000);
+      if (job.result) {
+        imports.delete(key);
+        return job.result;
+      }
+      if (job.error) {
+        imports.delete(key);
+        return reply.code(502).send({ error: job.error });
+      }
+      return reply.code(202).send({ pending: true });
     });
 
-    /**
-     * Ältere, noch nicht verknüpfte Drucke von der SD-Karte nachholen. Die
-     * Oberfläche ruft das portionsweise auf, bis `more` false ist.
-     */
-    secured.post<{ Params: { id: string }; Body: { after?: number } }>(
-      '/api/printers/:id/archive-missing',
-      async (request, reply) => {
-        try {
-          return await archiveMissing(Number(request.params.id), Number(request.body?.after) || 0);
-        } catch (err) {
-          return reply.code(502).send({ error: (err as Error).message });
+    /** Ältere, noch nicht verknüpfte Drucke im Hintergrund nachholen; den Stand liefert GET. */
+    secured.post<{ Params: { id: string } }>('/api/printers/:id/archive-missing', async (request, reply) => {
+      try {
+        return startCatchUp(Number(request.params.id)).status;
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    });
+
+    secured.get<{ Params: { id: string } }>('/api/printers/:id/archive-missing', async (request) => {
+      return (
+        catchUpStatus(Number(request.params.id)) ?? {
+          running: false,
+          total: 0,
+          done: 0,
+          linked: 0,
+          skipped: 0,
+          failed: 0,
+          note: null,
         }
-      },
-    );
+      );
+    });
   });
 
   app.register(async (adminOnly) => {
@@ -330,6 +391,8 @@ export async function printerRoutes(app: FastifyInstance): Promise<void> {
       if (request.body?.cloudToken !== undefined) {
         db.prepare('UPDATE printers SET cloud_uid = NULL WHERE id = ?').run(id);
       }
+      // Andere IP oder anderer Code: keine alte Dateiliste und keinen alten Fehler zeigen.
+      if (request.body?.host !== undefined || request.body?.accessCode !== undefined) forgetSdListing(id);
 
       printerManager.reconnect(id);
       return { ok: true };

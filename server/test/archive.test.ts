@@ -11,8 +11,10 @@ process.env.DATA_DIR = dataDir;
 
 const { db } = await import('../src/db/index.js');
 const { archiveProfile } = await import('../src/lib/library.js');
-const { archiveMissing, archivePrint, findOnCard } = await import('../src/printer/archive.js');
-type SdFile = Parameters<typeof findOnCard>[0][number];
+const { archivePrint, candidatePaths, startCatchUp } = await import('../src/printer/archive.js');
+const { SdFileMissing } = await import('../src/printer/ftps.js');
+const { printerManager } = await import('../src/printer/manager.js');
+const { emptyStatus } = await import('../src/printer/types.js');
 
 after(() => {
   db.close();
@@ -34,30 +36,18 @@ function threeMf(meta: Record<string, string>, salt: string): Buffer {
   return zip.toBuffer();
 }
 
-/** SD-Karte im Speicher statt FTPS. */
+/** SD-Karte im Speicher statt FTPS: Fehlende Dateien melden sich wie beim Drucker (FTP 550). */
 function fakeCard(files: Record<string, Buffer>) {
-  const listing: SdFile[] = Object.entries(files).map(([path, buffer]) => ({
-    path,
-    name: path.split('/').pop()!,
-    dir: path.slice(0, path.lastIndexOf('/')) || '/',
-    size: buffer.length,
-    date: 'Nov 30 12:00',
-    kind: '3mf',
-  }));
-  const calls = { list: 0, download: [] as string[] };
+  const downloads: string[] = [];
   const sd = {
-    list: async () => {
-      calls.list += 1;
-      return listing;
-    },
     download: async (_host: string, _code: string, path: string) => {
-      calls.download.push(path);
+      downloads.push(path);
       const buffer = files[path];
-      if (!buffer) throw new Error('nicht auf der Karte');
+      if (!buffer) throw new SdFileMissing(path);
       return buffer;
     },
   };
-  return { sd, calls };
+  return { sd, downloads };
 }
 
 function printer(withAccess = true): number {
@@ -68,35 +58,60 @@ function printer(withAccess = true): number {
   );
 }
 
-function print(printerId: number, task: string, gcodeFile: string | null = `${task}.3mf`): number {
+function print(printerId: number, task: string, startedMinutesAgo = 0): number {
   return Number(
     db
-      .prepare("INSERT INTO prints (printer_id, task_name, gcode_file, status) VALUES (?, ?, ?, 'finished')")
-      .run(printerId, task, gcodeFile).lastInsertRowid,
+      .prepare(
+        "INSERT INTO prints (printer_id, task_name, gcode_file, status, started_at) VALUES (?, ?, ?, 'finished', datetime('now', ?))",
+      )
+      .run(printerId, task, `${task}.3mf`, `-${startedMinutesAgo} minutes`).lastInsertRowid,
   );
+}
+
+/** Den Drucker im Manager als gerade druckend eintragen. */
+function setPrinting(printerId: number, printing: boolean): void {
+  const connections = (printerManager as unknown as { connections: Map<number, unknown> }).connections;
+  if (!printing) {
+    connections.delete(printerId);
+    return;
+  }
+  connections.set(printerId, {
+    row: { id: printerId, name: 'P1P' },
+    client: null,
+    status: { ...emptyStatus(), online: true, state: 'RUNNING' },
+    lastError: null,
+    sequence: 0,
+    persistTimer: null,
+  });
 }
 
 const printRow = (id: number) =>
   db.prepare('SELECT model_id, file_id FROM prints WHERE id = ?').get(id) as { model_id: number | null; file_id: number | null };
 const modelTitle = (id: number) => (db.prepare('SELECT title FROM models WHERE id = ?').get(id) as { title: string }).title;
 
-test('gedruckte Platte wird von der Karte gesichert und mit dem Druck verknüpft', async () => {
-  const printerId = printer();
-  const printId = print(printerId, 'X_laptop_stander');
-  const { sd, calls } = fakeCard({ '/cache/X_laptop_stander.3mf': threeMf({}, 'laptop') });
+test('gedruckte Platte wird direkt geladen und mit dem Druck verknüpft', async () => {
+  const printId = print(printer(), 'X_laptop_stander');
+  const { sd, downloads } = fakeCard({ '/cache/X_laptop_stander.3mf': threeMf({}, 'laptop') });
 
   assert.equal(await archivePrint(printId, { sd }), 'linked');
   const row = printRow(printId);
   assert.ok(row.model_id && row.file_id);
   assert.equal(modelTitle(row.model_id), 'X laptop stander');
-  assert.deepEqual(calls.download, ['/cache/X_laptop_stander.3mf']);
+  assert.deepEqual(downloads, ['/cache/X_laptop_stander.3mf'], 'keine Auflistung, ein Download');
   assert.equal(await archivePrint(printId, { sd }), 'already-linked');
+});
+
+test('liegt die Datei nicht im Cache, wird die Wurzel versucht', async () => {
+  const printId = print(printer(), 'Vom Stick');
+  const { sd, downloads } = fakeCard({ '/Vom Stick.3mf': threeMf({}, 'stick') });
+
+  assert.equal(await archivePrint(printId, { sd }), 'linked');
+  assert.deepEqual(downloads, ['/cache/Vom Stick.3mf', '/Vom Stick.3mf']);
 });
 
 test('Platte eines MakerWorld-Designs hängt sich an das vorhandene Model', async () => {
   const fromHelper = await archiveProfile(threeMf({ DesignModelId: 'USdesk', Title: 'Desk Hook' }, 'profil'), 'Desk Hook.3mf', '', '');
-  const printerId = printer();
-  const printId = print(printerId, '0.2mm layer, 2 walls, 15% infill');
+  const printId = print(printer(), '0.2mm layer, 2 walls, 15% infill');
   const { sd } = fakeCard({
     '/cache/0.2mm layer, 2 walls, 15% infill.3mf': threeMf({ DesignModelId: 'USdesk', Title: 'Desk Hook' }, 'geslict'),
   });
@@ -107,32 +122,51 @@ test('Platte eines MakerWorld-Designs hängt sich an das vorhandene Model', asyn
 });
 
 test('Kalibrierung, fehlender Zugang und fehlende Datei werden übersprungen', async () => {
-  const { sd } = fakeCard({});
+  const { sd, downloads } = fakeCard({});
   const withAccess = printer();
   assert.equal(await archivePrint(print(withAccess, 'pa_line_calib_mode'), { sd }), 'calibration');
   assert.equal(await archivePrint(print(withAccess, 'Weg'), { sd }), 'not-on-card');
   assert.equal(await archivePrint(print(printer(false), 'Ohne Zugang'), { sd }), 'no-access');
+  assert.deepEqual(downloads, ['/cache/Weg.3mf', '/Weg.3mf'], 'Kalibrierung und fehlender Zugang laden nichts');
 });
 
-test('liegt die Datei doppelt auf der Karte, gewinnt der Cache', () => {
-  const files = ['/Teil.3mf', '/cache/Teil.3mf'].map(
-    (path): SdFile => ({ path, name: 'Teil.3mf', dir: path.startsWith('/cache') ? '/cache' : '/', size: 1, date: '', kind: '3mf' }),
-  );
-  assert.equal(findOnCard(files, 'teil.3mf')?.path, '/cache/Teil.3mf');
-  assert.equal(findOnCard(files, '/sdcard/Teil.3mf')?.path, '/cache/Teil.3mf');
-});
-
-test('ältere Drucke werden portionsweise nachgeholt', async () => {
+test('während eines Drucks bleibt die Karte in Ruhe', async () => {
   const printerId = printer();
-  const ids = Array.from({ length: 7 }, (_, i) => print(printerId, `Teil ${i + 1}`));
+  const printId = print(printerId, 'Später');
+  const { sd, downloads } = fakeCard({ '/cache/Später.3mf': threeMf({}, 'später') });
+
+  setPrinting(printerId, true);
+  assert.equal(await archivePrint(printId, { sd }), 'printer-busy');
+  assert.throws(() => startCatchUp(printerId, sd), /druckt gerade/);
+  setPrinting(printerId, false);
+
+  assert.deepEqual(downloads, []);
+  assert.equal(await archivePrint(printId, { sd }), 'linked');
+});
+
+test('mögliche Pfade: Cache vor Wurzel, nur der Dateiname zählt', () => {
+  assert.deepEqual(candidatePaths('Teil.3mf'), ['/cache/Teil.3mf', '/Teil.3mf']);
+  assert.deepEqual(candidatePaths('/sdcard/cache/Teil.3mf'), ['/cache/Teil.3mf', '/Teil.3mf']);
+  assert.deepEqual(candidatePaths(''), []);
+});
+
+test('ältere Drucke werden im Hintergrund nachgeholt, die neuesten zuerst', async () => {
+  const printerId = printer();
+  const ids = Array.from({ length: 7 }, (_, i) => print(printerId, `Teil ${i + 1}`, 70 - i * 10));
   const card: Record<string, Buffer> = {};
   for (let i = 1; i <= 6; i++) card[`/cache/Teil ${i}.3mf`] = threeMf({}, `teil-${i}`);
-  const { sd, calls } = fakeCard(card);
+  const { sd, downloads } = fakeCard(card);
 
-  const first = await archiveMissing(printerId, 0, 5, sd);
-  assert.deepEqual(first, { linked: 5, skipped: 0, failed: 0, lastId: ids[4], more: true });
-  const second = await archiveMissing(printerId, first.lastId, 5, sd);
-  assert.deepEqual(second, { linked: 1, skipped: 1, failed: 0, lastId: ids[6], more: false });
-  assert.equal(calls.list, 2, 'eine Auflistung der Karte pro Portion');
+  const { status, finished } = startCatchUp(printerId, sd);
+  assert.equal(status.running, true);
+  assert.equal(status.total, 7);
+  assert.equal(startCatchUp(printerId, sd).status, status, 'ein zweiter Start hängt sich an den laufenden');
+  await finished;
+
+  assert.deepEqual(
+    { ...status },
+    { running: false, total: 7, done: 7, linked: 6, skipped: 1, failed: 0, note: null },
+  );
+  assert.equal(downloads[0], '/cache/Teil 7.3mf', 'der neueste Druck kommt zuerst');
   assert.equal(ids.filter((id) => printRow(id).model_id).length, 6);
 });
