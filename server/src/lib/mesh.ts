@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 
 /**
@@ -195,7 +196,24 @@ const MAX_DEPTH = 12;
 /** Obergrenze besuchter Objekte, damit sich Komponenten nicht exponentiell auffächern. */
 const MAX_NODES = 100_000;
 
+/** Alle Dreiecke der Platte als eine Liste — für die 3D-Vorschau. */
 export function threeMfPositions(buffer: Buffer): Float32Array {
+  const items = threeMfItems(buffer);
+  const total = items.reduce((sum, item) => sum + item.length, 0);
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const item of items) {
+    out.set(item, offset);
+    offset += item.length;
+  }
+  return out;
+}
+
+/**
+ * Die Dreiecke je Objekt auf der Platte, mit Drehung, Skalierung und Lage
+ * aus der 3MF. Jeder Eintrag ist ein Objekt (Build-Item).
+ */
+export function threeMfItems(buffer: Buffer): Float32Array[] {
   const zip = new AdmZip(buffer);
 
   // Alle Modelldateien einlesen: die Wurzeldatei und die von der
@@ -209,7 +227,16 @@ export function threeMfPositions(buffer: Buffer): Float32Array {
 
   if (!docs.size) throw new Error('Die 3MF enthält keine Modelldaten');
 
-  const out: number[] = [];
+  const items: Float32Array[] = [];
+  let total = 0;
+  let out: number[] = [];
+  const flush = () => {
+    if (out.length) {
+      items.push(Float32Array.from(out));
+      total += out.length;
+    }
+    out = [];
+  };
   // Objekte, die gerade aufgelöst werden — nur als Schutz vor Zyklen. Schon
   // gezeigte Objekte werden bewusst nicht gemerkt: Dieselbe Geometrie darf
   // mehrfach erscheinen, als weitere Instanz auf der Platte oder als
@@ -218,7 +245,7 @@ export function threeMfPositions(buffer: Buffer): Float32Array {
   let nodes = 0;
 
   function emit(path: string, objectid: string, matrix: Matrix, depth: number): void {
-    if (depth > MAX_DEPTH || ++nodes > MAX_NODES || out.length / 9 >= MAX_TRIANGLES) return;
+    if (depth > MAX_DEPTH || ++nodes > MAX_NODES || (total + out.length) / 9 >= MAX_TRIANGLES) return;
 
     const docPath = docs.has(path) ? path : ROOT_PATH;
     const object = docs.get(docPath)?.objects.get(objectid);
@@ -242,7 +269,7 @@ export function threeMfPositions(buffer: Buffer): Float32Array {
     if (!vertices || !triangleIndices) return;
 
     for (let i = 0; i + 2 < triangleIndices.length; i += 3) {
-      if (out.length / 9 >= MAX_TRIANGLES) return;
+      if ((total + out.length) / 9 >= MAX_TRIANGLES) return;
 
       for (let corner = 0; corner < 3; corner++) {
         const base = triangleIndices[i + corner] * 3;
@@ -261,22 +288,95 @@ export function threeMfPositions(buffer: Buffer): Float32Array {
   for (const [path, doc] of docs) {
     for (const item of doc.items) {
       emit(normalizePath(item.path ?? path), item.objectid, item.matrix, 0);
+      flush();
       emitted = true;
     }
   }
 
   // Manche Werkzeuge schreiben keinen <build>-Block — dann alles zeigen,
   // was Dreiecke hat, statt gar nichts.
-  if (!emitted || !out.length) {
+  if (!emitted || !items.length) {
     for (const [path, doc] of docs) {
       for (const [objectid, object] of doc.objects) {
-        if (object.triangleIndices?.length) emit(path, objectid, null, 0);
+        if (object.triangleIndices?.length) {
+          emit(path, objectid, null, 0);
+          flush();
+        }
       }
     }
   }
 
-  if (!out.length) throw new Error('In der 3MF wurde keine Geometrie gefunden');
-  return Float32Array.from(out);
+  if (!items.length) throw new Error('In der 3MF wurde keine Geometrie gefunden');
+  return items;
+}
+
+/**
+ * Ersatz-Fingerabdruck für geslicte Druckdateien ohne Mesh: Bambu Studio legt
+ * je Platte `Metadata/plate_N.json` ab — Name, Grundfläche und Ausmaße jedes
+ * Objekts. Ohne Lage auf der Platte und ohne Schichthöhe, die gehören zu den
+ * Einstellungen.
+ */
+function plateFingerprint(zip: AdmZip): string | null {
+  const objects: string[] = [];
+  for (const entry of zip.getEntries()) {
+    if (!/^Metadata\/plate_\d+\.json$/i.test(entry.entryName)) continue;
+    let plate: { bbox_objects?: { name?: string; area?: number; bbox?: number[] }[] };
+    try {
+      plate = JSON.parse(entry.getData().toString('utf8'));
+    } catch {
+      continue;
+    }
+    for (const object of plate.bbox_objects ?? []) {
+      const [x0, y0, x1, y1] = object.bbox ?? [];
+      if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+      const round = (value: number) => Math.round(value * 10) / 10;
+      objects.push(
+        [object.name ?? '', round(object.area ?? 0), round(x1 - x0), round(y1 - y0)].join('|'),
+      );
+    }
+  }
+  if (!objects.length) return null;
+  return `p${createHash('sha256').update(objects.sort().join('\n')).digest('hex').slice(0, 31)}`;
+}
+
+/**
+ * Fingerabdruck der Geometrie auf der Platte: gleich, wenn dieselben Objekte
+ * in gleicher Größe und Ausrichtung darauf liegen — egal, wo genau auf der
+ * Platte, mit welchen Einstellungen geslict oder mit welchem Filament. So
+ * fällt auf, dass eine Platte nur neu geslict wurde. Andere Größe, andere
+ * Drehung oder ein Objekt mehr ergeben einen anderen Abdruck.
+ */
+export function geometryFingerprint(kind: string, buffer: Buffer): string | null {
+  let items: Float32Array[];
+  try {
+    if (kind === '3mf') {
+      // Druckdateien vom Drucker (.gcode.3mf) tragen kein Mesh, nur die Objektliste der Platte.
+      const zip = new AdmZip(buffer);
+      const hasMesh = zip.getEntries().some((entry) => {
+        if (!/\.model$/i.test(entry.entryName)) return false;
+        return entry.getData().includes('<mesh');
+      });
+      if (!hasMesh) return plateFingerprint(zip);
+      items = threeMfItems(buffer);
+    } else if (kind === 'stl') items = [stlPositions(buffer)];
+    else return null;
+  } catch {
+    return null;
+  }
+
+  const hashes = items
+    .filter((item) => item.length >= 9)
+    .map((item) => {
+      const min = [Infinity, Infinity, Infinity];
+      for (let i = 0; i < item.length; i++) if (item[i] < min[i % 3]) min[i % 3] = item[i];
+      // Auf 0,01 mm gerundet und an die kleinste Ecke gerückt: Verschieben auf der Platte zählt nicht.
+      const grid = new Int32Array(item.length);
+      for (let i = 0; i < item.length; i++) grid[i] = Math.round((item[i] - min[i % 3]) * 100);
+      return createHash('sha256').update(Buffer.from(grid.buffer)).digest('hex');
+    })
+    .sort();
+  if (!hashes.length) return null;
+  return `m${createHash('sha256').update(hashes.join(',')).digest('hex').slice(0, 31)}`;
 }
 
 export function extractMesh(kind: string, buffer: Buffer): Buffer {

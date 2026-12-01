@@ -108,6 +108,8 @@ test('anderes Design wird ein eigenes Model, dieselbe Datei nicht doppelt abgele
 });
 
 test('Nachdruck eines eigenen Projekts landet im selben Model', async () => {
+  // Alle Test-3MFs teilen ein Mesh — sonst landete der Halter bei einer fremden Datei.
+  db.prepare("UPDATE files SET meta = json_remove(meta, '$.geometry')").run();
   const first = await archivePrinted(threeMf({ Title: 'Halter' }, { salt: '1' }), 'Halter.3mf', {
     taskName: 'Halter',
     tag: 'P1P',
@@ -117,7 +119,8 @@ test('Nachdruck eines eigenen Projekts landet im selben Model', async () => {
     tag: 'P1P',
   });
   assert.equal(second.id, first.id);
-  assert.deepEqual(filesOf(first.id), ['Halter.3mf', 'Halter.3mf']);
+  assert.equal(second.fileId, first.fileId, 'nur neu geslict: die vorhandene Datei bleibt die einzige');
+  assert.deepEqual(filesOf(first.id), ['Halter.3mf']);
 });
 
 /** Model mit einer Datei, wie es vor der Varianten-Erkennung angelegt wurde. */
@@ -147,6 +150,8 @@ function legacyFile(modelId: number, name: string, sha256: string, design: strin
 }
 
 test('Aufräumen führt verteilte Varianten zusammen und übernimmt echte Titel', async () => {
+  // Die Dateien der Tests oben teilen sich ein Mesh; hier geht es nur um Designs und Bytes.
+  db.prepare("UPDATE files SET meta = json_remove(meta, '$.geometry')").run();
   for (const name of ['keep.png', 'other.png']) writeFileSync(join(dataDir, 'thumbs', name), 'png');
   const keep = legacyModel('Clip', 'USmerge', 'Clip.3mf', { thumb: 'keep.png' });
   const other = legacyModel('Clip(1)', 'USmerge', 'Clip(1).3mf', { notes: 'grün drucken', thumb: 'other.png' });
@@ -165,7 +170,8 @@ test('Aufräumen führt verteilte Varianten zusammen und übernimmt echte Titel'
       .lastInsertRowid,
   );
 
-  // Dieselbe Datei wie in `keep`, früher über einen zweiten Weg importiert — mit einem Druck darauf.
+  // Dieselbe Datei wie in `keep`, früher über einen zweiten Weg importiert — mit einem Druck darauf,
+  // deshalb bleibt beim Aufräumen diese Kopie.
   const keepFile = (db.prepare('SELECT id FROM files WHERE model_id = ?').get(keep) as { id: number }).id;
   const dupeFile = legacyFile(third, 'Clip-kopie.3mf', `hash-${keep}`, 'USmerge', 'Echter Titel');
   const dupeStored = (db.prepare('SELECT filename FROM files WHERE id = ?').get(dupeFile) as { filename: string }).filename;
@@ -179,7 +185,7 @@ test('Aufräumen führt verteilte Varianten zusammen und übernimmt echte Titel'
   const numbered = legacyModel('Halter(2)', 'USnotitle', 'Halter(2).3mf', { designTitle: null });
   legacyModel('Halter', 'USnotitle', 'Halter.3mf', { designTitle: null });
 
-  const group = variantGroups().find((g) => g.designModelId === 'USmerge');
+  const group = variantGroups().find((g) => g.keep.id === keep);
   assert.ok(group);
   assert.equal(group.keep.id, keep);
   assert.deepEqual(
@@ -189,7 +195,7 @@ test('Aufräumen führt verteilte Varianten zusammen und übernimmt echte Titel'
   assert.equal(group.title, 'Echter Titel');
   assert.ok(titleFixes().some((fix) => fix.id === solo && fix.newTitle === 'Echter Titel'));
 
-  assert.equal(variantGroups().find((g) => g.designModelId === 'USnotitle')?.title, 'Halter');
+  assert.equal(variantGroups().find((g) => g.keep.id === numbered)?.title, 'Halter');
 
   const result = await cleanupLibrary();
   assert.equal(result.merged, 2);
@@ -197,9 +203,10 @@ test('Aufräumen führt verteilte Varianten zusammen und übernimmt echte Titel'
   assert.equal(result.duplicates, 1);
   assert.ok(existsSync(result.backup), 'Sicherung vorher angelegt');
 
-  assert.deepEqual(filesOf(keep), ['Clip.3mf', 'Clip(1).3mf', 'Clip(2).3mf'], 'byte-gleiche Kopie nur einmal');
-  assert.equal((db.prepare('SELECT file_id FROM prints WHERE id = ?').get(dupePrint) as { file_id: number }).file_id, keepFile);
-  assert.ok(!existsSync(join(dataDir, 'files', dupeStored)), 'gespeicherte Kopie gelöscht');
+  assert.deepEqual(filesOf(keep), ['Clip(1).3mf', 'Clip(2).3mf', 'Clip-kopie.3mf'], 'byte-gleiche Datei nur einmal, die gedruckte bleibt');
+  assert.equal((db.prepare('SELECT file_id FROM prints WHERE id = ?').get(dupePrint) as { file_id: number }).file_id, dupeFile);
+  assert.ok(existsSync(join(dataDir, 'files', dupeStored)), 'die gedruckte Datei bleibt auf der Platte');
+  assert.ok(!db.prepare('SELECT 1 FROM files WHERE id = ?').get(keepFile), 'die ungedruckte Kopie ist weg');
   assert.equal(modelOf(numbered).title, 'Halter');
   assert.equal(
     (db.prepare('SELECT COUNT(*) AS n FROM models WHERE id IN (?, ?)').get(other, third) as { n: number }).n,

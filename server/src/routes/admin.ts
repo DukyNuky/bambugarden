@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { hashPassword, requireAdmin } from '../lib/auth.js';
-import { cleanupLibrary, titleFixes, variantGroups } from '../lib/variants.js';
+import { cleanupLibrary, pendingDuplicateFiles, titleFixes, variantGroups } from '../lib/variants.js';
 
 /** Gut vorlesbarer Code ohne leicht verwechselbare Zeichen (0/O, 1/I). */
 function inviteCode(): string {
@@ -129,7 +129,11 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/admin/library/cleanup', async () => {
     const groups = variantGroups();
     const involved = new Set(groups.flatMap((group) => [group.keep.id, ...group.merge.map((m) => m.id)]));
-    return { groups, titles: titleFixes().filter((fix) => !involved.has(fix.id)) };
+    return {
+      groups,
+      duplicates: pendingDuplicateFiles(),
+      titles: titleFixes().filter((fix) => !involved.has(fix.id)),
+    };
   });
 
   app.post('/api/admin/library/cleanup', async () => {

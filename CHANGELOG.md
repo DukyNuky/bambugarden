@@ -2,6 +2,18 @@
 
 Nach einem Update zeigt BambuGarden beim ersten Aufruf, was sich geändert hat. Alle Versionen stehen jederzeit unter „Neuigkeiten“ neben der Versionsanzeige.
 
+## 0.14.0 · 01.12.2026 · Jede Platte nur einmal
+
+### 🆕 Neu
+
+#### Neu geslicte Platten werden erkannt
+Wird eine unveränderte Platte neu geslict und wieder gedruckt, kommt der Druck zur vorhandenen Datei statt in ein weiteres Model. Es zählen die Objekte auf der Platte und ihre Größe, nicht Einstellungen, Filament oder Lage.
+
+### ⚙️ Geändert
+
+#### „Bibliothek aufräumen“ findet auch gleiche Platten
+Das Aufräumen in der Verwaltung führt auch Models mit derselben Platte zusammen und behält jede Platte nur einmal. Es bleibt die Datei, die am häufigsten gedruckt wurde.
+
 ## 0.13.0 · 01.12.2026 · Filter und Neuigkeiten
 
 ### 🆕 Neu

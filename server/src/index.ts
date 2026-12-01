@@ -10,7 +10,7 @@ import { db } from './db/index.js';
 import { hashPassword } from './lib/auth.js';
 import { tidyArchivedTitles } from './lib/library.js';
 import { pruneMeshCache } from './lib/storage.js';
-import { backfillMakerworld } from './lib/variants.js';
+import { backfillGeometry, backfillMakerworld } from './lib/variants.js';
 import { startPrintArchive, stopPrintArchive } from './printer/archive.js';
 import { printerManager } from './printer/manager.js';
 import { startTaskSync, stopTaskSync } from './printer/taskSync.js';
@@ -166,7 +166,15 @@ async function main(): Promise<void> {
     .then(({ checked, found }) => {
       if (checked > 0) app.log.info(`MakerWorld-Kennungen geprüft: ${checked} Dateien, ${found} mit Kennung.`);
     })
-    .catch((error: Error) => app.log.warn({ err: error }, 'MakerWorld-Kennungen konnten nicht nachgetragen werden'));
+    .catch((error: Error) => app.log.warn({ err: error }, 'MakerWorld-Kennungen konnten nicht nachgetragen werden'))
+    // Danach die Geometrie-Fingerabdrücke — beides liest die Dateien, also nacheinander.
+    .then(() => backfillGeometry())
+    .then((result) => {
+      if (result && result.checked > 0) {
+        app.log.info(`Geometrie geprüft: ${result.checked} Dateien, ${result.found} mit Fingerabdruck.`);
+      }
+    })
+    .catch((error: Error) => app.log.warn({ err: error }, 'Geometrie konnte nicht nachgetragen werden'));
 }
 
 function findWebDir(): string | null {

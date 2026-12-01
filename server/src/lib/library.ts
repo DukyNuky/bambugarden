@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
+import { geometryFingerprint } from './mesh.js';
 import { detectKind, parseStl, parseThreeMf, type MakerworldMeta, type ThreeMfMeta } from './parse.js';
 import { deleteFile, deleteThumbnail, safeName, storeBuffer, storeThumbnail } from './storage.js';
 
@@ -77,6 +78,11 @@ async function prepareFile(buffer: Buffer, originalName: string, clientThumb?: B
     meta = parsed.meta;
     if (parsed.thumbnail?.length) thumb = await storeThumbnail(parsed.thumbnail);
     else if (clientThumb?.length) thumb = await storeThumbnail(clientThumb);
+  }
+
+  // Fingerabdruck der Geometrie: erkennt eine nur neu geslicte Platte.
+  if (kind === 'stl' || kind === '3mf') {
+    meta = { ...(meta as object), geometry: geometryFingerprint(kind, buffer) };
   }
 
   try {
@@ -278,6 +284,11 @@ type ArchiveOptions = {
   sourceUrl?: string;
   /** Eigene Dateien (ohne MakerWorld-Kennung) mit gleichem Namen zusammenlegen. */
   joinSameName?: boolean;
+  /**
+   * Liegt schon eine Datei mit derselben Geometrie in der Bibliothek, diese
+   * nehmen statt die neue abzulegen — für nur neu geslicte Platten.
+   */
+  sameGeometry?: boolean;
 };
 
 /**
@@ -303,6 +314,17 @@ async function archiveFile(
     const result = db.transaction(() => {
       const duplicate = existing();
       if (duplicate) return { ...duplicate, created: false };
+
+      const geometry = (file.meta as { geometry?: string | null }).geometry;
+      if (options.sameGeometry && geometry) {
+        const sameShape = db
+          .prepare(
+            `SELECT model_id AS id, id AS fileId FROM files
+              WHERE json_extract(meta, '$.geometry') = ? ORDER BY id LIMIT 1`,
+          )
+          .get(geometry) as { id: number; fileId: number } | undefined;
+        if (sameShape) return { ...sameShape, created: false };
+      }
 
       const makerworld = makerworldOf(file.meta);
       const known =
@@ -363,6 +385,7 @@ export function archivePrinted(
     tag: options.tag,
     userId: options.userId ?? null,
     joinSameName: true,
+    sameGeometry: true,
   });
 }
 

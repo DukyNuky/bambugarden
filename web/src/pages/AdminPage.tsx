@@ -118,8 +118,22 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
 type VariantModel = { id: number; title: string; files: number; prints: number };
 
 type CleanupPreview = {
-  groups: { designModelId: string; title: string; keep: VariantModel; merge: VariantModel[] }[];
+  groups: {
+    designModelId: string;
+    reason: 'design' | 'geometry' | 'both';
+    title: string;
+    keep: VariantModel;
+    merge: VariantModel[];
+  }[];
+  /** Dateien, die danach doppelt lägen (gleiche Datei oder nur neu geslict). */
+  duplicates: number;
   titles: { id: number; title: string; newTitle: string }[];
+};
+
+const REASONS = {
+  design: 'gleiches MakerWorld-Design',
+  geometry: 'gleiche Platte, nur neu geslict',
+  both: 'gleiches Design und gleiche Platte',
 };
 
 /** MakerWorld-Varianten zusammenführen und aus Dateinamen gebildete Titel ersetzen. */
@@ -142,8 +156,9 @@ function LibraryCleanup() {
   async function run() {
     if (!preview) return;
     const question =
-      `${preview.groups.length} Designs zusammenführen (${removed} Models gehen darin auf) und ` +
-      `${preview.titles.length} Titel übernehmen? Vorher wird die Datenbank gesichert.`;
+      `${preview.groups.length} Gruppen zusammenführen (${removed} Models gehen darin auf), ` +
+      `${preview.duplicates} doppelte Dateien entfernen und ${preview.titles.length} Titel übernehmen? ` +
+      'Vorher wird die Datenbank gesichert.';
     if (!confirm(question)) return;
 
     setBusy(true);
@@ -157,7 +172,7 @@ function LibraryCleanup() {
         backup: string;
       }>('/api/admin/library/cleanup');
       toast(
-        `${result.merged} Designs zusammengeführt` +
+        `${result.merged} Gruppen zusammengeführt` +
           (result.duplicates > 0 ? `, ${result.duplicates} doppelte Dateien entfernt` : '') +
           `, ${result.retitled} Titel übernommen · Sicherung ${result.backup}`,
         'ok',
@@ -176,7 +191,7 @@ function LibraryCleanup() {
         <h2>Bibliothek aufräumen</h2>
         {preview && (
           <span className="faint" style={{ fontSize: 12 }}>
-            {preview.groups.length} Designs · {preview.titles.length} Titel
+            {preview.groups.length} Gruppen · {preview.duplicates} doppelte Dateien · {preview.titles.length} Titel
           </span>
         )}
       </div>
@@ -185,15 +200,16 @@ function LibraryCleanup() {
 
       {preview === null ? (
         <div className="faint">Lade …</div>
-      ) : preview.groups.length === 0 && preview.titles.length === 0 ? (
-        <div className="faint">Nichts zu tun: Jedes MakerWorld-Design liegt in genau einem Model.</div>
+      ) : preview.groups.length === 0 && preview.titles.length === 0 && preview.duplicates === 0 ? (
+        <div className="faint">Nichts zu tun: Jedes Model und jede Platte gibt es nur einmal.</div>
       ) : (
         <>
           <div className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-            Profile und Fassungen desselben MakerWorld-Designs werden zu einem Model. Das älteste bleibt;
-            Dateien, Drucke, Tags, Favoriten und Sammlungen ziehen mit um, byte-gleiche Dateien bleiben
-            nur einmal. Aus Dateinamen gebildete Titel werden durch den Titel aus der 3MF ersetzt, von Hand
-            vergebene bleiben. Vorher wird die Datenbank gesichert.
+            Models desselben MakerWorld-Designs oder mit derselben Platte werden zu einem Model. Das
+            älteste bleibt; Dateien, Drucke, Tags, Favoriten und Sammlungen ziehen mit um. Jede Platte
+            bleibt nur einmal: Wurde sie nur neu geslict (gleiche Objekte in gleicher Größe), bleibt die
+            am häufigsten gedruckte Datei. Aus Dateinamen gebildete Titel werden durch den Titel aus der
+            3MF ersetzt, von Hand vergebene bleiben. Vorher wird die Datenbank gesichert.
           </div>
 
           {preview.groups.length > 0 && (
@@ -201,8 +217,8 @@ function LibraryCleanup() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Design</th>
-                    <th>Models, die zusammengeführt werden</th>
+                    <th>Model</th>
+                    <th>Wird zusammengeführt aus</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -212,6 +228,7 @@ function LibraryCleanup() {
                         <Link to={`/model/${group.keep.id}`} style={{ color: 'var(--accent)', fontWeight: 500 }}>
                           {group.title}
                         </Link>
+                        <div className="faint" style={{ fontSize: 11.5 }}>{REASONS[group.reason]}</div>
                       </td>
                       <td className="muted" style={{ fontSize: 12.5 }}>
                         {[group.keep, ...group.merge].map((model) => (

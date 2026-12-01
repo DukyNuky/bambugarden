@@ -12,13 +12,17 @@ import AdmZip from 'adm-zip';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { fillModelFromMakerworld, titleFromFilename } from './library.js';
+import { geometryFingerprint } from './mesh.js';
 import { makerworldMeta, rootModelEntry, type MakerworldMeta } from './parse.js';
 import { deleteFile, deleteMesh, deleteThumbnail } from './storage.js';
 
 export type VariantModel = { id: number; title: string; files: number; prints: number };
 
 export type VariantGroup = {
+  /** Schlüssel der Gruppe (Model-ID des bleibenden Models). */
   designModelId: string;
+  /** Warum die Models zusammengehören. */
+  reason: 'design' | 'geometry' | 'both';
   /** Titel, den das zusammengeführte Model trägt. */
   title: string;
   keep: VariantModel;
@@ -30,7 +34,7 @@ export type TitleFix = { id: number; title: string; newTitle: string };
 export type CleanupResult = {
   merged: number;
   removed: number;
-  /** Byte-gleiche Dateien, die nach dem Zusammenführen doppelt im Model lagen. */
+  /** Byte- oder geometriegleiche Dateien, die nach dem Zusammenführen doppelt im Model lagen. */
   duplicates: number;
   retitled: number;
   backup: string;
@@ -38,19 +42,6 @@ export type CleanupResult = {
 
 const DESIGN = "json_extract(f.meta, '$.makerworld.designModelId')";
 const DESIGN_TITLE = "json_extract(f.meta, '$.makerworld.title')";
-
-function modelsOfDesign(designModelId: string): VariantModel[] {
-  return db
-    .prepare(
-      `SELECT m.id, m.title,
-              (SELECT COUNT(*) FROM files x WHERE x.model_id = m.id) AS files,
-              (SELECT COUNT(*) FROM prints p WHERE p.model_id = m.id) AS prints
-         FROM models m
-        WHERE m.id IN (SELECT f.model_id FROM files f WHERE ${DESIGN} = ?)
-        ORDER BY m.id`,
-    )
-    .all(designModelId) as VariantModel[];
-}
 
 function designTitle(designModelId: string): string | null {
   const row = db
@@ -87,26 +78,100 @@ function fileNamesOf(modelIds: number[]): string[] {
   ).map((row) => row.orig_name);
 }
 
-function groupDesigns(): string[] {
-  return (
-    db
-      .prepare(
-        `SELECT ${DESIGN} AS design FROM files f
-          WHERE ${DESIGN} IS NOT NULL
-          GROUP BY design
-         HAVING COUNT(DISTINCT f.model_id) > 1
-          ORDER BY MIN(f.id)`,
-      )
-      .all() as { design: string }[]
-  ).map((row) => row.design);
+type FileKey = { model_id: number; sha256: string; design: string | null; geometry: string | null };
+
+/**
+ * Models, die zusammengehören: gleiches MakerWorld-Design, gleiche Datei oder
+ * gleiche Geometrie (dieselbe Platte, nur neu geslict). Verbindet transitiv —
+ * A und B teilen das Design, B und C die Geometrie → eine Gruppe.
+ */
+function duplicateComponents(): { ids: number[]; reasons: Set<'design' | 'geometry'>; designs: string[] }[] {
+  const files = db
+    .prepare(
+      `SELECT f.model_id, f.sha256, ${DESIGN} AS design, json_extract(f.meta, '$.geometry') AS geometry
+         FROM files f ORDER BY f.id`,
+    )
+    .all() as FileKey[];
+
+  const parent = new Map<number, number>();
+  const find = (id: number): number => {
+    let root = id;
+    while (parent.get(root) !== undefined && parent.get(root) !== root) root = parent.get(root)!;
+    parent.set(id, root);
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
+  };
+
+  const firstOf = new Map<string, number>();
+  const edges: { a: number; b: number; reason: 'design' | 'geometry' }[] = [];
+  for (const file of files) {
+    find(file.model_id);
+    const keys: [string, 'design' | 'geometry'][] = [[`s:${file.sha256}`, 'geometry']];
+    if (file.design) keys.push([`d:${file.design}`, 'design']);
+    if (file.geometry) keys.push([`g:${file.geometry}`, 'geometry']);
+    for (const [key, reason] of keys) {
+      const first = firstOf.get(key);
+      if (first === undefined) firstOf.set(key, file.model_id);
+      else if (first !== file.model_id) {
+        union(first, file.model_id);
+        edges.push({ a: first, b: file.model_id, reason });
+      }
+    }
+  }
+
+  const groups = new Map<number, { ids: Set<number>; reasons: Set<'design' | 'geometry'>; designs: Set<string> }>();
+  for (const edge of edges) {
+    const root = find(edge.a);
+    const group = groups.get(root) ?? { ids: new Set<number>(), reasons: new Set(), designs: new Set<string>() };
+    group.ids.add(edge.a).add(edge.b);
+    group.reasons.add(edge.reason);
+    groups.set(root, group);
+  }
+  for (const file of files) {
+    const group = groups.get(find(file.model_id));
+    if (group && file.design) group.designs.add(file.design);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ids: [...group.ids].sort((x, y) => x - y), reasons: group.reasons, designs: [...group.designs] }))
+    .sort((x, y) => x.ids[0] - y.ids[0]);
 }
 
-/** Designs, die über mehrere Models verteilt sind. Das älteste Model bleibt. */
+function modelSummaries(ids: number[]): VariantModel[] {
+  return db
+    .prepare(
+      `SELECT m.id, m.title,
+              (SELECT COUNT(*) FROM files x WHERE x.model_id = m.id) AS files,
+              (SELECT COUNT(*) FROM prints p WHERE p.model_id = m.id) AS prints
+         FROM models m WHERE m.id IN (${ids.map(() => '?').join(',')}) ORDER BY m.id`,
+    )
+    .all(...ids) as VariantModel[];
+}
+
+function bestDesignTitle(designs: string[]): string | null {
+  for (const design of designs) {
+    const title = designTitle(design);
+    if (title) return title;
+  }
+  return null;
+}
+
+/** Models, die zusammengehören. Das älteste Model bleibt. */
 export function variantGroups(): VariantGroup[] {
-  return groupDesigns().map((design) => {
-    const [keep, ...merge] = modelsOfDesign(design);
-    const names = fileNamesOf([keep.id, ...merge.map((m) => m.id)]);
-    return { designModelId: design, title: mergedTitle(keep.title, names, designTitle(design)), keep, merge };
+  return duplicateComponents().map((component) => {
+    const [keep, ...merge] = modelSummaries(component.ids);
+    const names = fileNamesOf(component.ids);
+    const reason = component.reasons.size > 1 ? 'both' : [...component.reasons][0];
+    return {
+      designModelId: String(keep.id),
+      reason,
+      title: mergedTitle(keep.title, names, bestDesignTitle(component.designs)),
+      keep,
+      merge,
+    };
   });
 }
 
@@ -178,21 +243,40 @@ function mergeInto(keep: number, others: number[], betterTitle: string | null): 
 type DroppedFile = { id: number; filename: string; thumb: string | null };
 
 /**
- * Byte-gleiche Dateien eines Models nur einmal behalten — sie entstehen, wenn
- * dieselbe Datei früher über zwei Wege importiert wurde. Drucke zeigen danach
- * auf die verbleibende Datei. Gibt die entfernten Zeilen zurück.
+ * Jede Platte nur einmal behalten: byte-gleiche Dateien (dieselbe Datei auf
+ * zwei Wegen importiert) und geometriegleiche (nur neu geslict). Es bleibt die
+ * Datei, die am häufigsten gedruckt wurde, bei Gleichstand die älteste. Drucke
+ * zeigen danach auf sie. Gibt die entfernten Zeilen zurück.
  */
 function dropDuplicateFiles(modelId: number): DroppedFile[] {
-  const first = 'SELECT MIN(k.id) FROM files k WHERE k.model_id = f.model_id AND k.sha256 = f.sha256';
-  const dupes = db
-    .prepare(`SELECT f.id, f.filename, f.thumb, (${first}) AS keepId FROM files f WHERE f.model_id = ? AND f.id != (${first})`)
-    .all(modelId) as (DroppedFile & { keepId: number })[];
+  const files = db
+    .prepare(
+      `SELECT f.id, f.filename, f.thumb, f.sha256, json_extract(f.meta, '$.geometry') AS geometry,
+              (SELECT COUNT(*) FROM prints p WHERE p.file_id = f.id) AS prints
+         FROM files f WHERE f.model_id = ? ORDER BY prints DESC, f.id`,
+    )
+    .all(modelId) as (DroppedFile & { sha256: string; geometry: string | null; prints: number })[];
 
-  for (const dupe of dupes) {
-    db.prepare('UPDATE prints SET file_id = ? WHERE file_id = ?').run(dupe.keepId, dupe.id);
-    db.prepare('DELETE FROM files WHERE id = ?').run(dupe.id);
+  const keeperOf = new Map<string, number>();
+  const dropped: DroppedFile[] = [];
+  for (const file of files) {
+    const keys = [`s:${file.sha256}`, ...(file.geometry ? [`g:${file.geometry}`] : [])];
+    const keeper = keys.map((key) => keeperOf.get(key)).find((id) => id !== undefined);
+    if (keeper === undefined) {
+      for (const key of keys) keeperOf.set(key, file.id);
+      continue;
+    }
+    for (const key of keys) if (!keeperOf.has(key)) keeperOf.set(key, keeper);
+    db.prepare('UPDATE prints SET file_id = ? WHERE file_id = ?').run(keeper, file.id);
+    db.prepare('UPDATE models SET thumb = (SELECT thumb FROM files WHERE id = ?) WHERE id = ? AND thumb = ?').run(
+      keeper,
+      modelId,
+      file.thumb,
+    );
+    db.prepare('DELETE FROM files WHERE id = ?').run(file.id);
+    dropped.push({ id: file.id, filename: file.filename, thumb: file.thumb });
   }
-  return dupes;
+  return dropped;
 }
 
 function thumbInUse(name: string): boolean {
@@ -221,14 +305,15 @@ export async function cleanupLibrary(): Promise<CleanupResult> {
   let retitled = 0;
 
   db.transaction(() => {
-    for (const design of groupDesigns()) {
-      // Frisch abfragen: Ein Model mit Dateien zweier Designs kann schon umgezogen sein.
-      const [keep, ...others] = modelsOfDesign(design);
-      if (!keep || others.length === 0) continue;
-      orphanThumbs.push(...mergeInto(keep.id, others.map((m) => m.id), designTitle(design)));
-      dropped.push(...dropDuplicateFiles(keep.id));
+    for (const component of duplicateComponents()) {
+      const [keep, ...others] = component.ids;
+      orphanThumbs.push(...mergeInto(keep, others, bestDesignTitle(component.designs)));
       merged += 1;
       removed += others.length;
+    }
+    // Auch in Models ohne Partner kann dieselbe Platte mehrfach liegen.
+    for (const { id } of db.prepare('SELECT id FROM models').all() as { id: number }[]) {
+      dropped.push(...dropDuplicateFiles(id));
     }
     for (const fix of titleFixes()) {
       db.prepare("UPDATE models SET title = ?, updated_at = datetime('now') WHERE id = ?").run(fix.newTitle, fix.id);
@@ -283,6 +368,58 @@ export async function backfillMakerworld(): Promise<{ checked: number; found: nu
       found += 1;
       fillModelFromMakerworld(row.model_id, makerworld);
     }
+  }
+  return { checked: rows.length, found };
+}
+
+/**
+ * Wie viele Dateien „Bibliothek aufräumen“ entfernen würde: pro künftigem
+ * Model jede Platte (gleiche Datei oder gleiche Geometrie) nur einmal.
+ */
+export function pendingDuplicateFiles(): number {
+  const rootOf = new Map<number, number>();
+  for (const component of duplicateComponents()) {
+    for (const id of component.ids) rootOf.set(id, component.ids[0]);
+  }
+  const files = db
+    .prepare(`SELECT f.model_id, f.sha256, json_extract(f.meta, '$.geometry') AS geometry FROM files f ORDER BY f.id`)
+    .all() as { model_id: number; sha256: string; geometry: string | null }[];
+
+  const seen = new Set<string>();
+  let duplicates = 0;
+  for (const file of files) {
+    const root = rootOf.get(file.model_id) ?? file.model_id;
+    const keys = [`${root}|s:${file.sha256}`, ...(file.geometry ? [`${root}|g:${file.geometry}`] : [])];
+    if (keys.some((key) => seen.has(key))) duplicates += 1;
+    for (const key of keys) seen.add(key);
+  }
+  return duplicates;
+}
+
+/**
+ * Geometrie-Fingerabdruck für STL- und 3MF-Dateien nachtragen, die vor dessen
+ * Einführung eingelesen wurden. Läuft einmal im Hintergrund.
+ */
+export async function backfillGeometry(): Promise<{ checked: number; found: number }> {
+  const rows = db
+    .prepare(
+      `SELECT id, kind, filename FROM files
+        WHERE kind IN ('3mf', 'stl') AND json_type(meta, '$.geometry') IS NULL
+        ORDER BY id`,
+    )
+    .all() as { id: number; kind: string; filename: string }[];
+
+  let found = 0;
+  for (const row of rows) {
+    await new Promise((resolve) => setImmediate(resolve));
+    let geometry: string | null = null;
+    try {
+      geometry = geometryFingerprint(row.kind, await readFile(join(config.filesDir, row.filename)));
+    } catch {
+      geometry = null;
+    }
+    db.prepare("UPDATE files SET meta = json_set(meta, '$.geometry', ?) WHERE id = ?").run(geometry, row.id);
+    if (geometry) found += 1;
   }
   return { checked: rows.length, found };
 }
