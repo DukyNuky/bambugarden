@@ -15,7 +15,7 @@ import {
   titleFromFilename,
   type FileRow,
 } from '../lib/library.js';
-import { extractMesh } from '../lib/mesh.js';
+import { extractMesh, stlToThreeMf } from '../lib/mesh.js';
 import { absoluteUrl, bambuStudioUrl, createDownloadToken, verifyDownloadToken } from '../lib/share.js';
 import { deleteFile, deleteMesh, deleteThumbnail, meshCachePath, safeName } from '../lib/storage.js';
 
@@ -28,7 +28,7 @@ function originOf(request: FastifyRequest): string {
 export async function modelRoutes(app: FastifyInstance): Promise<void> {
   // Download läuft über ein signiertes Token und muss deshalb vor dem
   // globalen Auth-Hook stehen — sonst käme Bambu Studio nie an die Datei.
-  app.get<{ Params: { id: string }; Querystring: { token?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { token?: string; as?: string } }>(
     '/api/files/:id/download',
     async (request, reply) => {
       const id = Number(request.params.id);
@@ -39,6 +39,26 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
 
       const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id) as FileRow | undefined;
       if (!file) return reply.code(404).send({ error: 'Datei nicht gefunden' });
+
+      // Für bambustudio://: Bambu Studio lädt dort nur 3MF, eine STL kommt
+      // deshalb verpackt als 3MF mit gleichem Namen heraus.
+      if (request.query.as === '3mf' && file.kind === 'stl') {
+        const base = safeName(file.orig_name).replace(/\.stl$/i, '');
+        let wrapped: Buffer;
+        try {
+          wrapped = stlToThreeMf(await readFile(join(config.filesDir, file.filename)), base);
+        } catch (err) {
+          return reply.code(422).send({ error: (err as Error).message });
+        }
+        const name = `${base}.3mf`;
+        return reply
+          .header('Content-Type', 'model/3mf')
+          .header(
+            'Content-Disposition',
+            `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+          )
+          .send(wrapped);
+      }
 
       // Umlaute überstehen einen reinen filename="…"-Parameter nicht: der Header
       // wird als latin-1 gelesen. Deshalb zusätzlich die kodierte Fassung nach
@@ -415,17 +435,24 @@ export async function modelRoutes(app: FastifyInstance): Promise<void> {
      */
     secured.post<{ Params: { id: string } }>('/api/files/:id/share', async (request, reply) => {
       const id = Number(request.params.id);
-      const file = db.prepare('SELECT id, orig_name FROM files WHERE id = ?').get(id) as
-        | { id: number; orig_name: string }
+      const file = db.prepare('SELECT id, orig_name, kind FROM files WHERE id = ?').get(id) as
+        | { id: number; orig_name: string; kind: string }
         | undefined;
       if (!file) return reply.code(404).send({ error: 'Datei nicht gefunden' });
 
       const token = createDownloadToken(id);
       const downloadUrl = absoluteUrl(`/api/files/${id}/download?token=${token}`, originOf(request));
 
+      // Bambu Studio nimmt über bambustudio:// nur 3MF an. Der Helfer und der
+      // Direkt-Download bekommen weiter die echte STL.
+      const studio =
+        file.kind === 'stl'
+          ? bambuStudioUrl(`${downloadUrl}&as=3mf`, file.orig_name.replace(/\.stl$/i, '') + '.3mf')
+          : bambuStudioUrl(downloadUrl, file.orig_name);
+
       return {
         downloadUrl,
-        bambuStudioUrl: bambuStudioUrl(downloadUrl, file.orig_name),
+        bambuStudioUrl: studio,
         expiresInMinutes: 120,
       };
     });

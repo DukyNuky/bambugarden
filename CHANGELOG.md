@@ -2,6 +2,13 @@
 
 Nach einem Update zeigt BambuGarden beim ersten Aufruf, was sich geändert hat. Alle Versionen stehen jederzeit unter „Neuigkeiten“ neben der Versionsanzeige.
 
+## 0.14.1 · 04.12.2026 · STL in Bambu Studio öffnen
+
+### 🛠 Behoben
+
+#### STL-Dateien öffnen sich in Bambu Studio
+Über bambustudio:// nimmt Bambu Studio nur 3MF an und meldete bei STL-Dateien „unbekanntes Format“. Diese Dateien werden jetzt bei der Übergabe als 3MF verpackt, die Geometrie bleibt unverändert.
+
 ## 0.14.0 · 01.12.2026 · Jede Platte nur einmal
 
 ### 🆕 Neu

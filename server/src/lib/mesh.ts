@@ -384,3 +384,84 @@ export function extractMesh(kind: string, buffer: Buffer): Buffer {
   if (kind === '3mf') return encodeMesh(threeMfPositions(buffer));
   throw new Error('Für diesen Dateityp gibt es keine 3D-Vorschau');
 }
+
+// ---------- STL → 3MF ----------
+
+const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/** float32 mit 9 signifikanten Stellen kommt verlustfrei zurück. */
+function coordinate(value: number): string {
+  return String(Number(value.toPrecision(9)));
+}
+
+/**
+ * Verpackt eine STL als schlichte 3MF (ein Objekt, Millimeter, Koordinaten
+ * unverändert). Bambu Studio nimmt über `bambustudio://open` nur 3MF an und
+ * meldet bei allem anderen „unknown file format“, noch bevor es lädt.
+ */
+export function stlToThreeMf(buffer: Buffer, objectName: string): Buffer {
+  const positions = stlPositions(buffer);
+  if (!positions.length) throw new Error('STL enthält keine Dreiecke');
+
+  // Gleiche Eckpunkte nur einmal ablegen, das halbiert die Datei grob.
+  const bits = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
+  const index = new Map<string, number>();
+  const vertices: string[] = [];
+  const triangles: string[] = [];
+  const corner = new Array<number>(3);
+
+  for (let t = 0; t < positions.length; t += 9) {
+    for (let c = 0; c < 3; c++) {
+      const o = t + c * 3;
+      const key = `${bits[o]},${bits[o + 1]},${bits[o + 2]}`;
+      let id = index.get(key);
+      if (id === undefined) {
+        id = vertices.length;
+        index.set(key, id);
+        vertices.push(
+          `<vertex x="${coordinate(positions[o])}" y="${coordinate(positions[o + 1])}" z="${coordinate(positions[o + 2])}"/>`,
+        );
+      }
+      corner[c] = id;
+    }
+    // Zu einem Strich entartete Dreiecke würde Bambu Studio ohnehin verwerfen.
+    if (corner[0] === corner[1] || corner[1] === corner[2] || corner[0] === corner[2]) continue;
+    triangles.push(`<triangle v1="${corner[0]}" v2="${corner[1]}" v3="${corner[2]}"/>`);
+  }
+
+  const name = objectName.replace(/[&<>"]/g, (ch) => XML_ESCAPES[ch]);
+  const model =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n' +
+    ' <metadata name="Application">BambuGarden</metadata>\n' +
+    ` <resources>\n  <object id="1" type="model" name="${name}">\n   <mesh>\n    <vertices>\n` +
+    vertices.join('\n') +
+    '\n    </vertices>\n    <triangles>\n' +
+    triangles.join('\n') +
+    '\n    </triangles>\n   </mesh>\n  </object>\n </resources>\n' +
+    ' <build>\n  <item objectid="1"/>\n </build>\n</model>\n';
+
+  const zip = new AdmZip();
+  zip.addFile(
+    '[Content_Types].xml',
+    Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>' +
+        '</Types>\n',
+    ),
+  );
+  zip.addFile(
+    '_rels/.rels',
+    Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0" ' +
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>' +
+        '</Relationships>\n',
+    ),
+  );
+  zip.addFile('3D/3dmodel.model', Buffer.from(model, 'utf8'));
+  return zip.toBuffer();
+}
